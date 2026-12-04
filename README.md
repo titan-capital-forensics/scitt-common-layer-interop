@@ -5,20 +5,25 @@ Independent Python (`stdlib` CBOR parser, zero `cbor2`) and Rust (`#![forbid(uns
 ## Quick Start
 
 ```sh
-# 1. Python clean-room verifier (requires only cryptography; zero cbor2)
-python3 py_cleanroom/verify_cleanroom.py verify upstream_b7n0de
-python3 py_cleanroom/test_cleanroom.py
+# 1. Create isolated virtual environment and install pinned dependencies
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 
-# 2. Rust clean-room verifier (#![forbid(unsafe_code)], zero external CBOR crate)
+# 2. Verify upstream baseline and Python clean-room verifier (zero cbor2 imports in py_cleanroom/)
+.venv/bin/python upstream_b7n0de/verify.py upstream_b7n0de
+.venv/bin/python py_cleanroom/verify_cleanroom.py verify upstream_b7n0de
+.venv/bin/python py_cleanroom/test_cleanroom.py
+
+# 3. Build and run safe Rust clean-room verifier (#![forbid(unsafe_code)], zero external CBOR crate)
 cd rust_verifier
 cargo test --release
 cargo run --release -- verify ../upstream_b7n0de
 cd ..
 
-# 3. Reproducible experiments, dual-mode 10K differential fuzz, and Z3 proofs
+# 4. Run reproducible experiments, dual-mode 10K differential fuzz, and Z3 proofs
 .venv/bin/python experiments/run_experiments.py
-python3 experiments/fuzz_10k.py
-python3 experiments/z3_invariants.py
+.venv/bin/python experiments/fuzz_10k.py
+.venv/bin/python experiments/z3_invariants.py
 ```
 
 ## Measured Results Summary
@@ -32,6 +37,6 @@ python3 experiments/z3_invariants.py
 | Detached embargoed `TMIF §3.2` (`payload = nil`) | `ToBeSigned` uncomputable without detached bytes; `0xa0` matches across `Receipt` (`394`) attachment |
 | Formal Z3 SMT invariants (`I1`–`I6`) | `6/6` proved (`all_proved: true`) |
 
-## License & Contact
+## License, Attribution & Contact
 
-Apache-2.0 — `TITAN Capital Forensics LLC` (`audit@titancapitalforensics.com`)
+Original code in this repository is licensed under `Apache-2.0` (see [LICENSE](LICENSE)) by `TITAN Capital Forensics LLC` (`audit@titancapitalforensics.com`); `upstream_b7n0de/` contains verbatim files from `b7n0de/proofbundle@d6772f582730a5184d99d34c8dc6fe79bdd03a99` redistributed under the original `MIT License` (see [NOTICE](NOTICE) and [upstream_b7n0de/LICENSE](upstream_b7n0de/LICENSE)).

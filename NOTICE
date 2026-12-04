@@ -1,0 +1,12 @@
+TITAN Capital Forensics LLC — SCITT Common-Layer Interop Verifiers
+Copyright 2026 TITAN Capital Forensics LLC
+
+Original code, verifiers, test suites, experiments, and generated vectors in this
+repository are licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-Party Notice:
+The directory `upstream_b7n0de/` contains verbatim unmodified test fixtures and
+reference verifier files from `b7n0de/proofbundle` at commit
+`d6772f582730a5184d99d34c8dc6fe79bdd03a99`
+(`docs/scitt/statement_identification/package`), Copyright (c) 2026 Konrad Gruszka,
+redistributed under the original MIT License (see `upstream_b7n0de/LICENSE`).
