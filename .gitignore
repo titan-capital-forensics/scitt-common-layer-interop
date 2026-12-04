@@ -1,0 +1,5 @@
+.venv/
+rust_verifier/target/
+**/__pycache__/
+*.pyc
+.ruff_cache/
