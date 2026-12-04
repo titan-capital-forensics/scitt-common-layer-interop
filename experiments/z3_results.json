@@ -1,0 +1,35 @@
+{
+  "all_proved": true,
+  "invariants": [
+    {
+      "invariant": "I1_nonminimal_tag_forces_raw_splice_ne_canonical",
+      "proved": true,
+      "solver_result": "unsat"
+    },
+    {
+      "invariant": "I2_canonical_0xa0_collapses_variable_length_unprotected_headers",
+      "proved": true,
+      "solver_result": "unsat"
+    },
+    {
+      "invariant": "I3_p256_ecdsa_malleability_exact_256bit_involution",
+      "proved": true,
+      "solver_result": "unsat"
+    },
+    {
+      "invariant": "I4_detached_embargoed_tbs_partial_0xa0_total",
+      "proved": true,
+      "solver_result": "unsat"
+    },
+    {
+      "invariant": "I5_cti_only_admits_distinct_statements",
+      "proved": true,
+      "solver_result": "sat"
+    },
+    {
+      "invariant": "I6_sig_structure_prefix_free_variable_length_injectivity",
+      "proved": true,
+      "solver_result": "unsat"
+    }
+  ]
+}

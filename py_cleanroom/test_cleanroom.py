@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Unit tests for all RFC 8949 §4.2 traps and CodeRabbit CLI fixes in py_cleanroom."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_cleanroom as vc
+
+
+def expect_malformed(raw: bytes, label: str, strict: bool = True) -> None:
+    try:
+        vc.parse_cbor_exact(raw, strict=strict)
+    except vc.Malformed:
+        return
+    raise AssertionError(f"Expected Malformed for {label} (strict={strict})")
+
+
+def main() -> int:
+    # 1. Recursion depth cap (> 16, including 10,000-byte nesting)
+    expect_malformed((b"\x81" * 20) + b"\x00", "depth 20")
+    expect_malformed((b"\x81" * 10_000) + b"\x00", "depth 10000")
+
+    # 2. Duplicate map keys & out-of-order map keys in strict mode
+    expect_malformed(b"\xa2\x01\x61a\x01\x61b", "duplicate raw key 1")
+    expect_malformed(b"\xa2\x01\x61a\xf9\x3c\x00\x61b", "duplicate 1 vs 1.0")
+    expect_malformed(b"\xa2\x01\x61a\xf5\x61b", "duplicate 1 vs true")
+    expect_malformed(b"\xa2\xf9\x00\x00\x61a\xf9\x80\x00\x61b", "duplicate 0.0 vs -0.0")
+    expect_malformed(b"\xa1\xa0\x01", "unhashable map key {}")
+    # Out-of-order keys: {34: 1, 33: 2} -> 0xa2 0x18 0x22 0x01 0x18 0x21 0x02
+    expect_malformed(b"\xa2\x18\x22\x01\x18\x21\x02", "out-of-order map keys in strict mode", strict=True)
+    vc.parse_cbor_exact(b"\xa2\x18\x22\x01\x18\x21\x02", strict=False)
+
+    # 3. Trailing bytes
+    expect_malformed(b"\x01\x00", "trailing byte")
+
+    # 4. Non-minimal ints/tags + non-shortest floats in strict mode
+    expect_malformed(b"\x18\x05", "non-minimal uint 0x18 0x05", strict=True)
+    expect_malformed(b"\xd8\x12\x00", "non-minimal tag 18", strict=True)
+    expect_malformed(b"\xf8\x14", "two-byte simple < 32", strict=True)
+    expect_malformed(b"\xf8\x14", "two-byte simple < 32 (non-strict)", strict=False)
+    # binary32 1.5 (0xfa 0x3f 0xc0 0x00 0x00) fits exactly in binary16
+    expect_malformed(b"\xfa\x3f\xc0\x00\x00", "non-shortest binary32 1.5 in strict mode", strict=True)
+    vc.parse_cbor_exact(b"\xfa\x3f\xc0\x00\x00", strict=False)
+
+    # 5. Indefinite-length rejected in strict mode, allowed in non-strict
+    expect_malformed(b"\x9f\x01\xff", "indefinite array in strict mode", strict=True)
+    vc.parse_cbor_exact(b"\x9f\x01\xff", strict=False)
+
+    # 6. Strict UTF-8 validation in tstr
+    expect_malformed(b"\x62\xc0\xaf", "overlong UTF-8 0xc0 0xaf")
+    expect_malformed(b"\x63\xed\xa0\x80", "UTF-16 surrogate 0xed 0xa0 0x80")
+    expect_malformed(b"\x61\x80", "lone UTF-8 continuation 0x80")
+
+    # 7. Empty protected-header byte string (RFC 9052 §3): 18([h'', {}, h'', h''])
+    s_empty = vc.open_sign1(bytes.fromhex("d28440a04040"), strict=True)
+    if s_empty.protected != b"" or s_empty.protected_map != {}:
+        raise AssertionError("Expected empty protected_map for h''")
+
+    # 8. Detached payload (nil) must NOT yield sha256_tbs in inspect-batch
+    s_nil = vc.open_sign1(bytes.fromhex("d28443a10127a0f640"), strict=True)
+    if s_nil.payload is not None:
+        raise AssertionError("Expected None payload for nil")
+    proc = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parent / "verify_cleanroom.py"), "inspect-batch"],
+        input="d28443a10127a0f640\n",
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    row = json.loads(proc.stdout.strip())
+    if not row["ok"] or row["sha256_tbs"] is not None:
+        raise AssertionError(f"Expected sha256_tbs=None for detached nil payload, got {row}")
+
+    print("ALL 21 PY_CLEANROOM RFC 8949 §4.2 & CODERABBIT TESTS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

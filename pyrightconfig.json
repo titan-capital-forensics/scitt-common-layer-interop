@@ -1,0 +1,17 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.15",
+  "extraPaths": [
+    "py_cleanroom"
+  ],
+  "include": [
+    "py_cleanroom",
+    "experiments"
+  ],
+  "exclude": [
+    ".venv",
+    "upstream_b7n0de",
+    "rust_verifier"
+  ]
+}

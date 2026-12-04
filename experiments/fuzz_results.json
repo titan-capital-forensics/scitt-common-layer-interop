@@ -1,0 +1,18 @@
+{
+  "strict": {
+    "mode": "strict",
+    "total_cases": 10000,
+    "accepted": 2030,
+    "rejected": 7970,
+    "divergences": 0,
+    "sample_divergences": []
+  },
+  "allow_noncanonical": {
+    "mode": "allow_noncanonical",
+    "total_cases": 10000,
+    "accepted": 2056,
+    "rejected": 7944,
+    "divergences": 0,
+    "sample_divergences": []
+  }
+}
