@@ -1,0 +1,16 @@
+.gitleaks.toml
+  h_b75742d7f6ce42 1-10
+SHA256SUMS.txt
+  h_b75742d7f6ce42 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "596834310d97b63045a7de61106e51f8cc375a19",
+  "prompts": {},
+  "humans": {
+    "h_b75742d7f6ce42": {
+      "author": "TITAN Capital Forensics — Shady Ismail <audit@titancapitalforensics.com>"
+    }
+  }
+}
