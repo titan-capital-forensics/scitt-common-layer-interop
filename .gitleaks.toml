@@ -1,0 +1,10 @@
+title = "TITAN gitleaks allowlist for build/venv artifacts"
+
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+  '''rust_verifier/target/.*''',
+  '''\.venv/.*''',
+]
