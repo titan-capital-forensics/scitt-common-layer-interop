@@ -12,13 +12,18 @@ python3 -m venv .venv
 # 2. Verify upstream baseline and Python clean-room verifier (zero cbor2 imports in py_cleanroom/)
 .venv/bin/python upstream_b7n0de/verify.py upstream_b7n0de
 .venv/bin/python py_cleanroom/verify_cleanroom.py verify upstream_b7n0de
+.venv/bin/python py_cleanroom/verify_cleanroom.py verify-triad vectors/open_issue_9_cti_collision/cti_collision_triad.json
 .venv/bin/python py_cleanroom/test_cleanroom.py
 
 # 3. Build and run safe Rust clean-room verifier (#![forbid(unsafe_code)], zero external CBOR crate)
 cd rust_verifier
 cargo test --release
 cargo run --release -- verify ../upstream_b7n0de
+cargo run --release -- verify-triad ../vectors/open_issue_9_cti_collision/cti_collision_triad.json
 cd ..
+
+# 4. Run Open Issue 9 standalone triad checker (Tiago Pinto stdlib-only verifier)
+python3 -I vectors/open_issue_9_cti_collision/check_triad.py vectors/open_issue_9_cti_collision/cti_collision_triad.json
 
 # 4. Run reproducible experiments, dual-mode 10K differential fuzz, and Z3 proofs
 .venv/bin/python experiments/run_experiments.py
@@ -35,7 +40,8 @@ cd ..
 | Dual-mode `10,000`-case differential fuzz (Python vs Rust) | `0` divergences in `--strict` (`2,030` accepted / `7,970` rejected) and `0` divergences in `--allow-noncanonical` (`2,056` accepted / `7,944` rejected) |
 | `ES256` `(r, n - s)` malleability & re-signing | Accepted by default in both OpenSSL (`cryptography 51.0.1`) and Rust `p256 0.13.2`; `ToBeSigned` unchanged while `0xa0` changes |
 | Detached embargoed `TMIF §3.2` (`payload = nil`) | `ToBeSigned` uncomputable without detached bytes; `0xa0` matches across `Receipt` (`394`) attachment |
-| Formal Z3 SMT invariants (`I1`–`I6`) | `6/6` proved (`all_proved: true`) |
+| `vectors/open_issue_9_cti_collision/` triad (`b6ed3e6b09aa`) | **3 independent verifiers pass 100% (`strict` RFC 8949 §4.2.1):** Tiago stdlib (`35/35`), TITAN Python cleanroom (`verify-triad`), and TITAN Rust `#![forbid(unsafe_code)]` (`verify-triad`); `vectors/open_issue_8_9_vectors.json` (`b39f802`) untouched (`e2ea74154bd1`) |
+| Formal Z3 SMT invariants (`I1`–`I7`) | `7/7` proved (`all_proved: true`) |
 
 ## License, Attribution & Contact
 

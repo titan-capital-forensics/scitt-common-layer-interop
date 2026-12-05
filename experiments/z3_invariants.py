@@ -156,9 +156,10 @@ def main() -> int:
     cti1, cti2 = BitVec("cti1", 128), BitVec("cti2", 128)
     pl1, pl2 = Const("pl1_seq", ByteSeq), Const("pl2_seq", ByteSeq)
     s5.add(iss1 == iss2, sub1 == sub2, cti1 == cti2, pl1 != pl2)
-    i5_sat = s5.check() == sat
+    s5_res = s5.check()
+    i5_sat = s5_res == sat
     results.append(
-        {"invariant": "I5_cti_only_admits_distinct_statements", "proved": i5_sat, "solver_result": str(s5.check())}
+        {"invariant": "I5_cti_only_admits_distinct_statements", "proved": i5_sat, "solver_result": str(s5_res)}
     )
 
     # I6: Prefix-free length-delimited CBOR bstr injectivity with genuinely varying field lengths
@@ -183,6 +184,59 @@ def main() -> int:
         prove(
             "I6_sig_structure_prefix_free_variable_length_injectivity",
             Implies(And(bounded, enc1 == enc2), And(a == a2, b == b2)),
+        )
+    )
+
+    # I7: Open Issue 9 Triad selection disambiguation across receipt attachment:
+    # Two distinct payloads pl1 != pl2 sharing (iss, sub, cti) plus receipt-attached s1_transparent
+    # (unprotected map u2 != 0xa0) -> cti selects both {s1, s2}; whole_envelope breaks after receipt;
+    # both ToBeSigned and 0xa0 splice uniquely select s1 before and s1_transparent after.
+    s1_pl = Const("s1_pl_seq", ByteSeq)
+    s2_pl = Const("s2_pl_seq", ByteSeq)
+    s1_sig = Const("s1_sig_seq", ByteSeq)
+    s2_sig = Const("s2_sig_seq", ByteSeq)
+    rcpt_k = Const("rcpt_k_seq", ByteSeq)
+    rcpt_v = Const("rcpt_v_seq", ByteSeq)
+    u_rcpt = Concat(bseq(b"\xa1"), rcpt_k, rcpt_v)
+
+    s1_tbs = Concat(cbor_bstr(prot), cbor_bstr(s1_pl))
+    s2_tbs = Concat(cbor_bstr(prot), cbor_bstr(s2_pl))
+    s1_wire = Concat(prefix, cbor_bstr(prot), u1, cbor_bstr(s1_pl), cbor_bstr(s1_sig))
+    s2_wire = Concat(prefix, cbor_bstr(prot), u1, cbor_bstr(s2_pl), cbor_bstr(s2_sig))
+    s1t_wire = Concat(prefix, cbor_bstr(prot), u_rcpt, cbor_bstr(s1_pl), cbor_bstr(s1_sig))
+
+    s1_norm = splice_0xa0(prefix, cbor_bstr(prot), u1, cbor_bstr(s1_pl), cbor_bstr(s1_sig))
+    s2_norm = splice_0xa0(prefix, cbor_bstr(prot), u1, cbor_bstr(s2_pl), cbor_bstr(s2_sig))
+    s1t_norm = splice_0xa0(prefix, cbor_bstr(prot), u_rcpt, cbor_bstr(s1_pl), cbor_bstr(s1_sig))
+
+    triad_pre = And(
+        Length(prot) >= 1,
+        Length(prot) <= 23,
+        Length(s1_pl) >= 1,
+        Length(s1_pl) <= 23,
+        Length(s2_pl) >= 1,
+        Length(s2_pl) <= 23,
+        Length(s1_sig) >= 1,
+        Length(s1_sig) <= 23,
+        Length(s2_sig) >= 1,
+        Length(s2_sig) <= 23,
+        Length(rcpt_k) >= 1,
+        Length(rcpt_v) >= 1,
+        s1_pl != s2_pl,
+    )
+    results.append(
+        prove(
+            "I7_triad_selection_disambiguation_across_receipt",
+            Implies(
+                triad_pre,
+                And(
+                    s1_tbs != s2_tbs,
+                    s1_norm == s1t_norm,
+                    s1_norm != s2_norm,
+                    s1t_wire != s1_wire,
+                    s1t_wire != s2_wire,
+                ),
+            ),
         )
     )
 

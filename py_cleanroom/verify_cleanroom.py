@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from cryptography.hazmat.primitives.serialization import load_pem_public_key
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
 
 ALG, CONTENT_TYPE, KID, CWT_CLAIMS = 1, 3, 4, 15
 ISS, SUB = 1, 2
@@ -669,6 +669,216 @@ def cmd_verify(pkg_dir: Path, as_json: bool = False, strict: bool = True) -> int
     return 1 if failed else 0
 
 
+def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = True) -> int:
+    failed = 0
+    lines: list[str] = []
+
+    def check(ok: bool, text: str) -> None:
+        nonlocal failed
+        lines.append(("OK   " if ok else "FAIL ") + text)
+        failed += not ok
+
+    raw_json = triad_path.read_bytes()
+    triad_sha256 = hashlib.sha256(raw_json).hexdigest()
+    try:
+        doc = json.loads(raw_json.decode("utf-8"), object_pairs_hook=no_duplicate_members)
+    except (UnicodeDecodeError, json.JSONDecodeError, Malformed) as exc:
+        check(False, f"triad JSON invalid: {exc}")
+        doc = None
+
+    statements_out: dict[str, dict[str, str]] = {}
+    if isinstance(doc, dict):
+        key_info = doc.get("test_only_key", {})
+        seed_label = key_info.get("seed_label_ascii", "")
+        seed_hex = key_info.get("seed_hex", "")
+        pub_raw_hex = key_info.get("public_key_raw_hex", "")
+        pub_pem = key_info.get("public_key_pem", "")
+        expected_seed_hex = hashlib.sha256(seed_label.encode("ascii")).hexdigest()
+        check(seed_hex == expected_seed_hex, "seed_hex matches SHA-256 of seed_label_ascii")
+
+        vk: Ed25519PublicKey | None = None
+        try:
+            sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
+            derived_pub = sk.public_key()
+            derived_raw = derived_pub.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+            check(derived_raw == pub_raw_hex, "public_key_raw_hex derived from seed")
+            loaded_pem = load_pem_public_key(pub_pem.encode("ascii"))
+            if isinstance(loaded_pem, Ed25519PublicKey):
+                pem_raw = loaded_pem.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+                check(pem_raw == pub_raw_hex, "public_key_pem matches public_key_raw_hex")
+                vk = loaded_pem
+            else:
+                check(False, "public_key_pem is not Ed25519")
+        except Exception as exc:  # noqa: BLE001
+            check(False, f"test_only_key parse/derivation failed: {exc}")
+
+        shared_cti_hex = doc.get("shared_cti_hex", "")
+        s3_cti_hex = doc.get("s3_cti_hex", "")
+        receipt_ascii = doc.get("receipt_placeholder_ascii", "")
+        stmts_hex = doc.get("statements_hex", {})
+        expected_order = ["s1", "s2", "s3", "s1_transparent"]
+        check(set(stmts_hex.keys()) == set(expected_order), "statements_hex has s1, s2, s3, s1_transparent")
+
+        parsed: dict[str, ParsedSign1] = {}
+        payload_maps: dict[str, dict[Any, Any]] = {}
+        ctis: dict[str, bytes] = {}
+        iss_vals: set[str] = set()
+        sub_vals: set[str] = set()
+        iss_count = 0
+        sub_count = 0
+
+        for name in expected_order:
+            hx = stmts_hex.get(name, "")
+            try:
+                raw = bytes.fromhex(hx)
+                s = open_sign1(raw, strict=strict)
+                check(s.tagged, f"{name} is CBOR tag 18")
+                check(s.payload is not None, f"{name} has embedded payload")
+                pl_item = parse_cbor_exact(s.payload, strict=strict) if s.payload is not None else None
+                check(pl_item is not None and isinstance(pl_item.value, dict), f"{name} payload is strict CBOR map")
+                # Also parse unprotected header bytes strictly
+                u_start, u_end = s.unprotected_span
+                u_item = parse_cbor_exact(s.raw_bytes[u_start:u_end], strict=strict)
+                check(isinstance(u_item.value, dict), f"{name} unprotected header is strict CBOR map")
+
+                has_alg, alg = _get_int_key(s.protected_map, ALG)
+                has_ct, ct = _get_int_key(s.protected_map, CONTENT_TYPE)
+                has_cwt, cwt = _get_int_key(s.protected_map, CWT_CLAIMS)
+                check(has_alg and type(alg) is int and alg == EDDSA, f"{name} protected alg == -8 (EdDSA)")
+                check(has_ct and ct == "application/scitt-tmif-provenance+cbor", f"{name} content_type matches TMIF provenance")
+                check(has_cwt and isinstance(cwt, dict), f"{name} CWT_CLAIMS (15) is a map")
+                if has_cwt and isinstance(cwt, dict):
+                    has_iss, iss = _get_int_key(cwt, ISS)
+                    has_sub, sub = _get_int_key(cwt, SUB)
+                    has_cti, cti = _get_int_key(cwt, 7)
+                    if has_iss and isinstance(iss, str):
+                        iss_vals.add(iss)
+                        iss_count += 1
+                    if has_sub and isinstance(sub, str):
+                        sub_vals.add(sub)
+                        sub_count += 1
+                    if has_cti and isinstance(cti, bytes):
+                        ctis[name] = cti
+                        exp_cti = s3_cti_hex if name == "s3" else shared_cti_hex
+                        check(cti.hex() == exp_cti, f"{name} cti matches expected hex")
+                    else:
+                        check(False, f"{name} missing byte-string cti (7)")
+
+                if s.tagged and s.payload is not None:
+                    tbs = to_be_signed(s.protected, s.payload)
+                    if vk is not None:
+                        check(signature_ok(vk, s.signature, tbs), f"{name} Ed25519 signature valid")
+                    else:
+                        check(False, f"{name} Ed25519 signature skipped (invalid key)")
+                    splice_b = s.raw_splice_0xa0()
+                    canon_b = s.canonical_reencode_0xa0()
+                    check(splice_b == canon_b, f"{name} raw_splice_0xa0 == canonical_reencode_0xa0")
+                    statements_out[name] = {
+                        "sha256_whole": sha256_hex(raw),
+                        "sha256_tbs": sha256_hex(tbs),
+                        "sha256_raw_splice_0xa0": sha256_hex(splice_b),
+                        "sha256_canonical_0xa0": sha256_hex(canon_b),
+                    }
+                parsed[name] = s
+                if pl_item is not None and isinstance(pl_item.value, dict):
+                    payload_maps[name] = pl_item.value
+            except (ValueError, Malformed) as exc:
+                check(False, f"{name} strict parse/verify failed: {exc}")
+
+        check(iss_count == 4 and len(iss_vals) == 1, "all 4 statements share identical iss")
+        check(sub_count == 4 and len(sub_vals) == 1, "all 4 statements share identical sub")
+
+        if set(parsed.keys()) == set(expected_order) and set(statements_out.keys()) == set(expected_order):
+            s1, s2, s3, s1t = parsed["s1"], parsed["s2"], parsed["s3"], parsed["s1_transparent"]
+            check(s1.protected == s2.protected, "s1 and s2 share identical protected bytes")
+            check(s1.payload != s2.payload, "s1 and s2 payloads differ")
+            check(s1.unprotected == {} and s2.unprotected == {} and s3.unprotected == {}, "s1, s2, s3 unprotected headers are empty")
+            check(
+                s1t.protected == s1.protected and s1t.payload == s1.payload and s1t.signature == s1.signature,
+                "s1_transparent preserves s1 protected, payload, and signature",
+            )
+            has_rcpt, rcpt_val = _get_int_key(s1t.unprotected, 394)
+            check(
+                len(s1t.unprotected) == 1 and has_rcpt and rcpt_val == [receipt_ascii.encode("ascii")],
+                "s1_transparent unprotected header holds placeholder receipt under label 394 only",
+            )
+            check(
+                statements_out["s1"]["sha256_whole"] != statements_out["s1_transparent"]["sha256_whole"],
+                "envelope digest changes after receipt attachment",
+            )
+            check(
+                statements_out["s1"]["sha256_raw_splice_0xa0"] == statements_out["s1_transparent"]["sha256_raw_splice_0xa0"],
+                "as-registered 0xa0 splice digest survives receipt attachment",
+            )
+            check(
+                statements_out["s1"]["sha256_tbs"] == statements_out["s1_transparent"]["sha256_tbs"],
+                "ToBeSigned digest survives receipt attachment",
+            )
+
+            s3_pl = payload_maps.get("s3", {})
+            s3_refs = doc.get("s3_references", {})
+            has_sup, sup_cti = _get_int_key(s3_pl, 12)
+            x_tbs = s3_pl.get("x-supersedes-tbs")
+            x_reg = s3_pl.get("x-supersedes-as-registered")
+            check(has_sup and isinstance(sup_cti, bytes) and sup_cti.hex() == s3_refs.get("supersedes_cti_hex"), "s3 supersedes-cti (12) matches s3_references")
+
+            def _extract_digest_ref(obj: Any) -> str:
+                if not isinstance(obj, dict):
+                    return ""
+                has_a, a_val = _get_int_key(obj, 1)
+                has_d, d_val = _get_int_key(obj, 2)
+                if has_a and type(a_val) is int and a_val == -16 and has_d and isinstance(d_val, bytes):
+                    return d_val.hex()
+                return ""
+
+            x_tbs_hex = _extract_digest_ref(x_tbs)
+            x_reg_hex = _extract_digest_ref(x_reg)
+            check(
+                bool(x_tbs_hex)
+                and x_tbs_hex == s3_refs.get("x_supersedes_tbs_sha256_hex")
+                and x_tbs_hex == statements_out["s1"]["sha256_tbs"],
+                "s3 x-supersedes-tbs matches s1 ToBeSigned SHA-256",
+            )
+            check(
+                bool(x_reg_hex)
+                and x_reg_hex == s3_refs.get("x_supersedes_as_registered_sha256_hex")
+                and x_reg_hex == statements_out["s1"]["sha256_raw_splice_0xa0"],
+                "s3 x-supersedes-as-registered matches s1 as-registered SHA-256",
+            )
+
+            pools = doc.get("pools", {})
+            exp_sel = doc.get("expected_selection", {})
+            for pool_name, members in pools.items():
+                sel_cti = [m for m in members if has_sup and ctis.get(m) == sup_cti]
+                sel_tbs = [m for m in members if statements_out.get(m, {}).get("sha256_tbs") == x_tbs_hex]
+                sel_reg = [m for m in members if statements_out.get(m, {}).get("sha256_raw_splice_0xa0") == x_reg_hex]
+                sel_env = [m for m in members if statements_out.get(m, {}).get("sha256_whole") == x_reg_hex]
+                check(sel_cti == exp_sel.get("cti", {}).get(pool_name), f"pool {pool_name} cti selection matches expected")
+                check(sel_tbs == exp_sel.get("tbs", {}).get(pool_name), f"pool {pool_name} tbs selection matches expected")
+                check(sel_reg == exp_sel.get("as_registered", {}).get(pool_name), f"pool {pool_name} as_registered selection matches expected")
+                check(sel_env == exp_sel.get("envelope_bytes_held", {}).get(pool_name), f"pool {pool_name} envelope_bytes_held selection matches expected")
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": failed == 0,
+                    "failed": failed,
+                    "checks": len(lines),
+                    "strict": strict,
+                    "triad_sha256": triad_sha256,
+                    "statements": statements_out,
+                },
+                indent=2,
+            )
+        )
+    else:
+        for line in lines:
+            print(line)
+        print(f"{'FAILED' if failed else 'ALL OK'}: {failed} check(s) failed ({len(lines)} checks)")
+    return 1 if failed else 0
+
+
 def cmd_inspect_batch(strict: bool = True) -> int:
     for raw_line in sys.stdin:
         hx = raw_line.strip()
@@ -699,7 +909,7 @@ def cmd_inspect_batch(strict: bool = True) -> int:
 def main() -> int:
     if len(sys.argv) < 2:
         print(
-            "Usage: verify_cleanroom.py <verify <dir> [--json] [--allow-noncanonical] | inspect-batch [--allow-noncanonical]>",
+            "Usage: verify_cleanroom.py <verify <dir> [--json] [--allow-noncanonical] | verify-triad <triad.json> [--json] [--allow-noncanonical] | inspect-batch [--allow-noncanonical]>",
             file=sys.stderr,
         )
         return 2
@@ -710,6 +920,11 @@ def main() -> int:
             return 2
         as_json = "--json" in sys.argv[3:]
         return cmd_verify(Path(sys.argv[2]), as_json=as_json, strict=strict)
+    if mode == "verify-triad":
+        if len(sys.argv) < 3:
+            return 2
+        as_json = "--json" in sys.argv[3:]
+        return cmd_verify_triad(Path(sys.argv[2]), as_json=as_json, strict=strict)
     if mode == "inspect-batch":
         return cmd_inspect_batch(strict=strict)
     return 2

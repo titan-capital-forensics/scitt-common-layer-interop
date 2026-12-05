@@ -7,22 +7,27 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ed25519_dalek::pkcs8::DecodePublicKey as _;
-use ed25519_dalek::{Signature as EdSignature, Verifier, VerifyingKey as EdVerifyingKey};
+use ed25519_dalek::{Signature as EdSignature, SigningKey as EdSigningKey, Verifier, VerifyingKey as EdVerifyingKey};
 use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde::Deserialize;
 use serde_json::json;
 
-use scitt_common_layer_verifier::cbor::CborValue;
+use scitt_common_layer_verifier::cbor::{parse_cbor_exact, CborValue};
 use scitt_common_layer_verifier::cose::{
     map_get, open_sign1, sha256_bytes, sha256_hex, to_be_signed, ParsedSign1,
 };
 
 const ALG: i128 = 1;
+const CONTENT_TYPE: i128 = 3;
 const CWT_CLAIMS: i128 = 15;
 const ISS: i128 = 1;
 const SUB: i128 = 2;
+const CTI: i128 = 7;
 const EDDSA: i128 = -8;
 const REF: i128 = -70001;
+const SUPERSEDES_CTI: i128 = 12;
+const RECEIPT_LABEL: i128 = 394;
+const SHA256_COSE_ALG: i128 = -16;
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
@@ -295,6 +300,363 @@ fn cmd_verify(pkg_dir: &Path, strict: bool) -> ExitCode {
     }
 }
 
+fn map_get_text<'a>(pairs: &'a [(CborValue, CborValue)], key: &str) -> Option<&'a CborValue> {
+    for (k, v) in pairs {
+        if let CborValue::Tstr(s) = k {
+            if s == key {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Deserialize)]
+struct TriadFile {
+    test_only_key: TriadKey,
+    shared_cti_hex: String,
+    s3_cti_hex: String,
+    receipt_placeholder_ascii: String,
+    statements_hex: BTreeMap<String, String>,
+    s3_references: TriadRefs,
+    pools: BTreeMap<String, Vec<String>>,
+    expected_selection: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TriadKey {
+    seed_label_ascii: String,
+    seed_hex: String,
+    public_key_raw_hex: String,
+    public_key_pem: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TriadRefs {
+    supersedes_cti_hex: String,
+    x_supersedes_tbs_sha256_hex: String,
+    x_supersedes_as_registered_sha256_hex: String,
+}
+
+fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
+    let mut failed = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut check = |ok: bool, text: String| {
+        lines.push(format!("{}{}", if ok { "OK   " } else { "FAIL " }, text));
+        if !ok {
+            failed += 1;
+        }
+    };
+
+    let raw_bytes = match fs::read(triad_path) {
+        Ok(b) => b,
+        Err(e) => {
+            check(false, format!("read {}: {e}", triad_path.display()));
+            return (failed, lines);
+        }
+    };
+    let doc: TriadFile = match serde_json::from_slice(&raw_bytes) {
+        Ok(d) => d,
+        Err(e) => {
+            check(false, format!("parse JSON {}: {e}", triad_path.display()));
+            return (failed, lines);
+        }
+    };
+
+    let expected_seed_hex = sha256_hex(doc.test_only_key.seed_label_ascii.as_bytes());
+    check(
+        doc.test_only_key.seed_hex == expected_seed_hex,
+        "seed_hex matches SHA-256 of seed_label_ascii".into(),
+    );
+
+    let mut vk_opt: Option<EdVerifyingKey> = None;
+    if let Ok(seed_bytes) = hex::decode(&doc.test_only_key.seed_hex) {
+        if let Ok(seed_arr) = <[u8; 32]>::try_from(seed_bytes.as_slice()) {
+            let sk = EdSigningKey::from_bytes(&seed_arr);
+            let derived_raw = hex::encode(sk.verifying_key().as_bytes());
+            check(
+                derived_raw == doc.test_only_key.public_key_raw_hex,
+                "public_key_raw_hex derived from seed".into(),
+            );
+        } else {
+            check(false, "seed_hex is not 32 bytes".into());
+        }
+    } else {
+        check(false, "seed_hex invalid hex".into());
+    }
+
+    match EdVerifyingKey::from_public_key_pem(&doc.test_only_key.public_key_pem) {
+        Ok(vk) => {
+            check(
+                hex::encode(vk.as_bytes()) == doc.test_only_key.public_key_raw_hex,
+                "public_key_pem matches public_key_raw_hex".into(),
+            );
+            vk_opt = Some(vk);
+        }
+        Err(e) => check(false, format!("public_key_pem invalid: {e}")),
+    }
+
+    let order = ["s1", "s2", "s3", "s1_transparent"];
+    let mut parsed: BTreeMap<String, ParsedSign1> = BTreeMap::new();
+    let mut payload_maps: BTreeMap<String, Vec<(CborValue, CborValue)>> = BTreeMap::new();
+    let mut unprotected_maps: BTreeMap<String, Vec<(CborValue, CborValue)>> = BTreeMap::new();
+    let mut ctis: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut tbs_hexes: BTreeMap<String, String> = BTreeMap::new();
+    let mut as_reg_hexes: BTreeMap<String, String> = BTreeMap::new();
+    let mut whole_hexes: BTreeMap<String, String> = BTreeMap::new();
+    let mut iss_set: BTreeSet<String> = BTreeSet::new();
+    let mut sub_set: BTreeSet<String> = BTreeSet::new();
+    let mut iss_count = 0usize;
+    let mut sub_count = 0usize;
+
+    for name in order {
+        let Some(hx) = doc.statements_hex.get(name) else {
+            check(false, format!("missing statement {name}"));
+            continue;
+        };
+        let raw = match hex::decode(hx.trim()) {
+            Ok(b) => b,
+            Err(e) => {
+                check(false, format!("{name} invalid hex: {e}"));
+                continue;
+            }
+        };
+        let s = match open_sign1(&raw, strict) {
+            Ok(p) => p,
+            Err(e) => {
+                check(false, format!("{name} open_sign1 failed: {e}"));
+                continue;
+            }
+        };
+        check(s.tagged, format!("{name} is CBOR tag 18"));
+        let Some(pl) = s.payload.as_deref() else {
+            check(false, format!("{name} missing embedded payload"));
+            continue;
+        };
+        match parse_cbor_exact(pl, strict) {
+            Ok(pl_item) => {
+                if let CborValue::Map(m) = pl_item.value {
+                    payload_maps.insert(name.to_string(), m);
+                    check(true, format!("{name} payload is strict CBOR map"));
+                } else {
+                    check(false, format!("{name} payload is not a CBOR map"));
+                }
+            }
+            Err(e) => check(false, format!("{name} payload strict CBOR failed: {e}")),
+        }
+        let (u_start, u_end) = s.unprotected_span;
+        match parse_cbor_exact(&s.raw_bytes[u_start..u_end], strict) {
+            Ok(u_item) => {
+                if let CborValue::Map(m) = u_item.value {
+                    unprotected_maps.insert(name.to_string(), m);
+                } else {
+                    check(false, format!("{name} unprotected header is not a map"));
+                }
+            }
+            Err(e) => check(false, format!("{name} unprotected strict CBOR failed: {e}")),
+        }
+
+        let alg_ok = matches!(map_get(&s.protected_map, ALG), Some(CborValue::Nint(n)) if *n == EDDSA);
+        check(alg_ok, format!("{name} protected alg == -8 (EdDSA)"));
+        let ct_ok = matches!(
+            map_get(&s.protected_map, CONTENT_TYPE),
+            Some(CborValue::Tstr(t)) if t == "application/scitt-tmif-provenance+cbor"
+        );
+        check(ct_ok, format!("{name} content_type matches TMIF provenance"));
+
+        if let Some(CborValue::Map(cwt)) = map_get(&s.protected_map, CWT_CLAIMS) {
+            if let Some(CborValue::Tstr(iss)) = map_get(cwt, ISS) {
+                iss_set.insert(iss.clone());
+                iss_count += 1;
+            }
+            if let Some(CborValue::Tstr(sub)) = map_get(cwt, SUB) {
+                sub_set.insert(sub.clone());
+                sub_count += 1;
+            }
+            if let Some(CborValue::Bstr(cti)) = map_get(cwt, CTI) {
+                let exp_cti = if name == "s3" {
+                    &doc.s3_cti_hex
+                } else {
+                    &doc.shared_cti_hex
+                };
+                check(
+                    hex::encode(cti) == *exp_cti,
+                    format!("{name} cti matches expected hex"),
+                );
+                ctis.insert(name.to_string(), cti.clone());
+            } else {
+                check(false, format!("{name} missing bstr cti (7)"));
+            }
+        } else {
+            check(false, format!("{name} missing CWT_CLAIMS (15) map"));
+        }
+
+        let tbs = to_be_signed(&s.protected, pl, b"");
+        if let Some(vk) = vk_opt {
+            let sig_ok = EdSignature::from_slice(&s.signature)
+                .map(|sig| vk.verify(&tbs, &sig).is_ok())
+                .unwrap_or(false);
+            check(sig_ok, format!("{name} Ed25519 signature valid"));
+        }
+        let splice = s.raw_splice_0xa0().unwrap_or_default();
+        let canon = s.canonical_reencode_0xa0().unwrap_or_default();
+        check(
+            !splice.is_empty() && splice == canon,
+            format!("{name} raw_splice_0xa0 == canonical_reencode_0xa0"),
+        );
+        tbs_hexes.insert(name.to_string(), sha256_hex(&tbs));
+        as_reg_hexes.insert(name.to_string(), sha256_hex(&splice));
+        whole_hexes.insert(name.to_string(), sha256_hex(&raw));
+        parsed.insert(name.to_string(), s);
+    }
+
+    check(
+        iss_count == 4 && iss_set.len() == 1,
+        "all 4 statements share identical iss".into(),
+    );
+    check(
+        sub_count == 4 && sub_set.len() == 1,
+        "all 4 statements share identical sub".into(),
+    );
+
+    if parsed.len() == 4 {
+        let s1 = &parsed["s1"];
+        let s2 = &parsed["s2"];
+        let s1t = &parsed["s1_transparent"];
+        check(
+            s1.protected == s2.protected,
+            "s1 and s2 share identical protected bytes".into(),
+        );
+        check(s1.payload != s2.payload, "s1 and s2 payloads differ".into());
+        check(
+            unprotected_maps["s1"].is_empty()
+                && unprotected_maps["s2"].is_empty()
+                && unprotected_maps["s3"].is_empty(),
+            "s1, s2, s3 unprotected headers are empty".into(),
+        );
+        check(
+            s1t.protected == s1.protected
+                && s1t.payload == s1.payload
+                && s1t.signature == s1.signature,
+            "s1_transparent preserves s1 protected, payload, and signature".into(),
+        );
+        let u1t = &unprotected_maps["s1_transparent"];
+        let rcpt_ok = u1t.len() == 1
+            && matches!(
+                map_get(u1t, RECEIPT_LABEL),
+                Some(CborValue::Array(arr)) if arr.len() == 1 && matches!(&arr[0], CborValue::Bstr(b) if b == doc.receipt_placeholder_ascii.as_bytes())
+            );
+        check(
+            rcpt_ok,
+            "s1_transparent unprotected header holds placeholder receipt under label 394 only".into(),
+        );
+        check(
+            whole_hexes["s1"] != whole_hexes["s1_transparent"],
+            "envelope digest changes after receipt attachment".into(),
+        );
+        check(
+            as_reg_hexes["s1"] == as_reg_hexes["s1_transparent"],
+            "as-registered 0xa0 splice digest survives receipt attachment".into(),
+        );
+        check(
+            tbs_hexes["s1"] == tbs_hexes["s1_transparent"],
+            "ToBeSigned digest survives receipt attachment".into(),
+        );
+
+        let s3_pl = &payload_maps["s3"];
+        let sup_cti = match map_get(s3_pl, SUPERSEDES_CTI) {
+            Some(CborValue::Bstr(b)) => b.clone(),
+            _ => Vec::new(),
+        };
+        check(
+            hex::encode(&sup_cti) == doc.s3_references.supersedes_cti_hex,
+            "s3 supersedes-cti (12) matches s3_references".into(),
+        );
+
+        let extract_digest = |key: &str| -> String {
+            if let Some(CborValue::Map(m)) = map_get_text(s3_pl, key) {
+                let alg_ok = matches!(map_get(m, 1), Some(CborValue::Nint(n)) if *n == SHA256_COSE_ALG);
+                if alg_ok {
+                    if let Some(CborValue::Bstr(b)) = map_get(m, 2) {
+                        return hex::encode(b);
+                    }
+                }
+            }
+            String::new()
+        };
+        let x_tbs_hex = extract_digest("x-supersedes-tbs");
+        let x_reg_hex = extract_digest("x-supersedes-as-registered");
+        check(
+            x_tbs_hex == doc.s3_references.x_supersedes_tbs_sha256_hex
+                && x_tbs_hex == tbs_hexes["s1"],
+            "s3 x-supersedes-tbs matches s1 ToBeSigned SHA-256".into(),
+        );
+        check(
+            x_reg_hex == doc.s3_references.x_supersedes_as_registered_sha256_hex
+                && x_reg_hex == as_reg_hexes["s1"],
+            "s3 x-supersedes-as-registered matches s1 as-registered SHA-256".into(),
+        );
+
+        for (pool_name, members) in &doc.pools {
+            let sel_cti: Vec<String> = members
+                .iter()
+                .filter(|m| ctis.get(*m).map(|c| *c == sup_cti).unwrap_or(false))
+                .cloned()
+                .collect();
+            let sel_tbs: Vec<String> = members
+                .iter()
+                .filter(|m| tbs_hexes.get(*m).map(|h| *h == x_tbs_hex).unwrap_or(false))
+                .cloned()
+                .collect();
+            let sel_reg: Vec<String> = members
+                .iter()
+                .filter(|m| as_reg_hexes.get(*m).map(|h| *h == x_reg_hex).unwrap_or(false))
+                .cloned()
+                .collect();
+            let sel_env: Vec<String> = members
+                .iter()
+                .filter(|m| whole_hexes.get(*m).map(|h| *h == x_reg_hex).unwrap_or(false))
+                .cloned()
+                .collect();
+            check(
+                doc.expected_selection.get("cti").and_then(|p| p.get(pool_name)) == Some(&sel_cti),
+                format!("pool {pool_name} cti selection matches expected"),
+            );
+            check(
+                doc.expected_selection.get("tbs").and_then(|p| p.get(pool_name)) == Some(&sel_tbs),
+                format!("pool {pool_name} tbs selection matches expected"),
+            );
+            check(
+                doc.expected_selection.get("as_registered").and_then(|p| p.get(pool_name)) == Some(&sel_reg),
+                format!("pool {pool_name} as_registered selection matches expected"),
+            );
+            check(
+                doc.expected_selection.get("envelope_bytes_held").and_then(|p| p.get(pool_name)) == Some(&sel_env),
+                format!("pool {pool_name} envelope_bytes_held selection matches expected"),
+            );
+        }
+    }
+
+    (failed, lines)
+}
+
+fn cmd_verify_triad(triad_path: &Path, strict: bool) -> ExitCode {
+    let (failed, lines) = verify_triad_file(triad_path, strict);
+    for line in &lines {
+        println!("{line}");
+    }
+    println!(
+        "{}: {failed} check(s) failed ({} checks)",
+        if failed == 0 { "ALL OK" } else { "FAILED" },
+        lines.len()
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn cmd_inspect_batch(strict: bool) -> ExitCode {
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
@@ -360,16 +722,43 @@ fn cmd_verify_es256(pem_path: &Path, tbs_hex: &str, sig_hex: &str) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
+        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | verify-triad <triad.json> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
         return ExitCode::from(2);
     }
     let strict = !args.iter().any(|a| a == "--allow-noncanonical");
     match args[1].as_str() {
         "verify" if args.len() >= 3 => cmd_verify(Path::new(&args[2]), strict),
+        "verify-triad" if args.len() >= 3 => cmd_verify_triad(Path::new(&args[2]), strict),
         "inspect-batch" => cmd_inspect_batch(strict),
         "verify-es256" if args.len() >= 5 => {
             cmd_verify_es256(Path::new(&args[2]), &args[3], &args[4])
         }
         _ => ExitCode::from(2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_triad_strict_passes_and_rejects_tamper() {
+        let triad_path = Path::new("../vectors/open_issue_9_cti_collision/cti_collision_triad.json");
+        let (failed, _) = verify_triad_file(triad_path, true);
+        assert_eq!(failed, 0, "expected strict triad verification to pass");
+
+        let mut val: serde_json::Value =
+            serde_json::from_slice(&fs::read(triad_path).expect("read triad")).expect("json");
+        let s1_hex = val["statements_hex"]["s1"].as_str().expect("s1 hex");
+        let mut s1_bytes = hex::decode(s1_hex).expect("decode");
+        let last = s1_bytes.len() - 1;
+        s1_bytes[last] ^= 0x01;
+        val["statements_hex"]["s1"] = serde_json::Value::String(hex::encode(s1_bytes));
+
+        let tmp = std::env::temp_dir().join("rust_triad_tamper_test.json");
+        fs::write(&tmp, serde_json::to_vec(&val).expect("ser")).expect("write tmp");
+        let (tamper_failed, _) = verify_triad_file(&tmp, true);
+        let _ = fs::remove_file(&tmp);
+        assert!(tamper_failed > 0, "expected tampered triad to fail");
     }
 }

@@ -10,3 +10,9 @@ reference verifier files from `b7n0de/proofbundle` at commit
 `d6772f582730a5184d99d34c8dc6fe79bdd03a99`
 (`docs/scitt/statement_identification/package`), Copyright (c) 2026 Konrad Gruszka,
 redistributed under the original MIT License (see `upstream_b7n0de/LICENSE`).
+
+External Contributions:
+The directory `vectors/open_issue_9_cti_collision/` (`cti_collision` triad
+test vectors, generator, and standalone standard-library checker for Open
+Issue 9 of `draft-mih-scitt-common-layer-00`) was contributed by Tiago Pinto
+(`https://donttrustverify.pt`) under the Apache License, Version 2.0 (PR #2).

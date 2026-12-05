@@ -30,6 +30,11 @@
       "invariant": "I6_sig_structure_prefix_free_variable_length_injectivity",
       "proved": true,
       "solver_result": "unsat"
+    },
+    {
+      "invariant": "I7_triad_selection_disambiguation_across_receipt",
+      "proved": true,
+      "solver_result": "unsat"
     }
   ]
 }

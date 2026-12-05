@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -76,7 +77,26 @@ def main() -> int:
     if not row["ok"] or row["sha256_tbs"] is not None:
         raise AssertionError(f"Expected sha256_tbs=None for detached nil payload, got {row}")
 
-    print("ALL 21 PY_CLEANROOM RFC 8949 §4.2 & CODERABBIT TESTS PASSED")
+    # 9. Open Issue 9 triad strict verification + negative tamper test
+    triad_path = Path(__file__).resolve().parent.parent / "vectors" / "open_issue_9_cti_collision" / "cti_collision_triad.json"
+    if vc.cmd_verify_triad(triad_path, as_json=False, strict=True) != 0:
+        raise AssertionError("Expected verify-triad to pass on cti_collision_triad.json")
+    triad_doc = json.loads(triad_path.read_text(encoding="utf-8"))
+    if triad_doc["s3_references"]["x_supersedes_tbs_sha256_hex"] != "1d3d390f9a53198c9dd04618671f56a8409d390ede26dd9e020692b8e8accb6a":
+        raise AssertionError("Expected s1 ToBeSigned digest to match b39f802")
+    s1_bytes = bytearray.fromhex(triad_doc["statements_hex"]["s1"])
+    s1_bytes[-1] ^= 0x01
+    triad_doc["statements_hex"]["s1"] = s1_bytes.hex()
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(triad_doc, tf)
+        tmp_path = Path(tf.name)
+    try:
+        if vc.cmd_verify_triad(tmp_path, as_json=False, strict=True) == 0:
+            raise AssertionError("Expected verify-triad to reject tampered s1 signature")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    print("ALL 24 PY_CLEANROOM RFC 8949 §4.2 & TRIAD TESTS PASSED")
     return 0
 
 
