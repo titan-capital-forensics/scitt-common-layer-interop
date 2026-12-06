@@ -1,0 +1,25 @@
+[advisories]
+version = 2
+ignore = [
+    # Public-key verification only (zero secret-key arithmetic); upstream p256 0.13 pins crypto-bigint ^0.5.
+    "RUSTSEC-2026-0387",
+    # AVX-512 nightly-only bug; mitigated via .cargo/config.toml curve25519_dalek_backend="serial" on stable Rust.
+    "RUSTSEC-2026-0620",
+]
+
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"

@@ -3,3 +3,6 @@ rust_verifier/target/
 **/__pycache__/
 *.pyc
 .ruff_cache/
+__pycache__/
+.pytest_cache/
+.DS_Store
