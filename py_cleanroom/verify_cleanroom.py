@@ -28,8 +28,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
 
 ALG, CONTENT_TYPE, KID, CWT_CLAIMS = 1, 3, 4, 15
-ISS, SUB = 1, 2
+ISS, SUB, CTI = 1, 2, 7
 EDDSA = -8
+SHA256_COSE_ALG = -16
 REF = -70001
 MAX_ITEMS = 4096
 DIGESTS = {-16: ("SHA-256 (COSE algorithm -16)", hashlib.sha256)}
@@ -950,6 +951,390 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
     return 1 if failed else 0
 
 
+def _extract_single_sha256_citation(header_map: dict[Any, Any], label: int) -> tuple[str, bytes | None]:
+    has_lbl, val = _get_int_key(header_map, label)
+    if not has_lbl:
+        return "ABSENT", None
+    if not isinstance(val, list) or len(val) != 1:
+        return "MALFORMED", None
+    entry = val[0]
+    if not isinstance(entry, dict):
+        return "MALFORMED", None
+    ok_alg, alg_v = _get_int_key(entry, 1)
+    ok_dig, dig_v = _get_int_key(entry, 2)
+    if (
+        len(entry) != 2
+        or not ok_alg
+        or not ok_dig
+        or type(alg_v) is not int
+        or alg_v != SHA256_COSE_ALG
+        or not isinstance(dig_v, bytes)
+        or len(dig_v) != 32
+    ):
+        return "MALFORMED", None
+    return "ONE", dig_v
+
+
+def _report_section6_carrier(
+    selected_carrier: str,
+    payload_state: str,
+    sig_verified: bool,
+    prot_state: str,
+    prot_digest: bytes | None,
+    unprot_present: bool,
+    target_digest: bytes,
+) -> dict[str, str]:
+    unprot_status = "PRESENT" if unprot_present else "ABSENT"
+    if prot_state == "ABSENT":
+        prot_status = "ABSENT"
+    elif prot_state == "ONE":
+        prot_status = "AUTHENTICATED" if sig_verified else "READ_BUT_UNAUTHENTICATED"
+    else:
+        prot_status = "MALFORMED"
+
+    if selected_carrier == "protected_header" and payload_state == "attached_opaque" and sig_verified:
+        matched = prot_state == "ONE" and prot_digest == target_digest
+        return {
+            "whole_statement_carriage": "INDETERMINATE",
+            "authenticated_selected_citation_match": "MATCHES" if matched else "NO_MATCH",
+            "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+            "protected_header_citation": prot_status,
+            "unprotected_citation": unprot_status,
+        }
+    if selected_carrier == "protected_header" and payload_state == "detached_signing_input_unavailable":
+        return {
+            "whole_statement_carriage": "INDETERMINATE",
+            "authenticated_selected_citation_match": "NOT_EVALUATED",
+            "match_scope": "NONE",
+            "protected_header_citation": prot_status,
+            "unprotected_citation": unprot_status,
+        }
+    return {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": prot_status,
+        "unprotected_citation": unprot_status,
+    }
+
+
+def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bool = True) -> int:
+    failed = 0
+    lines: list[str] = []
+
+    def check(ok: bool, text: str) -> None:
+        nonlocal failed
+        lines.append(("OK   " if ok else "FAIL ") + text)
+        failed += not ok
+
+    vec_sha256 = ""
+    doc: Any = None
+    try:
+        raw_json = placement_path.read_bytes()
+    except OSError as exc:
+        check(False, f"placement vector file unreadable: {exc}")
+        raw_json = None
+
+    if raw_json is not None:
+        vec_sha256 = hashlib.sha256(raw_json).hexdigest()
+        try:
+            doc = json.loads(raw_json.decode("utf-8"), object_pairs_hook=no_duplicate_members)
+        except (UnicodeDecodeError, json.JSONDecodeError, Malformed) as exc:
+            check(False, f"placement JSON invalid: {exc}")
+            doc = None
+        else:
+            if not isinstance(doc, dict):
+                check(False, "placement JSON root must be an object")
+                doc = None
+
+    cases_summary: dict[str, dict[str, Any]] = {}
+    if isinstance(doc, dict):
+        key_info = doc.get("test_only_key")
+        if not isinstance(key_info, dict):
+            check(False, "test_only_key must be a JSON object")
+            key_info = {}
+        seed_label = key_info.get("seed_label_ascii")
+        seed_hex = key_info.get("seed_hex")
+        pub_raw_hex = key_info.get("public_key_raw_hex")
+        pub_pem = key_info.get("public_key_pem")
+        check(
+            all(isinstance(v, str) and bool(v) for v in (seed_label, seed_hex, pub_raw_hex, pub_pem)),
+            "test_only_key fields are non-empty strings",
+        )
+
+        vk: Ed25519PublicKey | None = None
+        if (
+            isinstance(seed_label, str)
+            and isinstance(seed_hex, str)
+            and isinstance(pub_raw_hex, str)
+            and isinstance(pub_pem, str)
+        ):
+            try:
+                check(
+                    seed_hex == hashlib.sha256(seed_label.encode("ascii")).hexdigest(),
+                    "seed_hex matches SHA-256 of seed_label_ascii",
+                )
+                sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
+                derived_raw = sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+                check(derived_raw == pub_raw_hex, "public_key_raw_hex derived from seed")
+                loaded_pem = load_pem_public_key(pub_pem.encode("ascii"))
+                if isinstance(loaded_pem, Ed25519PublicKey):
+                    pem_raw = loaded_pem.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+                    check(pem_raw == pub_raw_hex, "public_key_pem matches public_key_raw_hex")
+                    vk = loaded_pem
+                else:
+                    check(False, "public_key_pem is not Ed25519")
+            except Exception as exc:  # noqa: BLE001
+                check(False, f"test_only_key parse/derivation failed: {exc}")
+
+        art_utf8 = doc.get("cited_artifact_utf8")
+        art_sha_hex = doc.get("cited_artifact_sha256_hex")
+        target_digest: bytes | None = None
+        if isinstance(art_utf8, str) and isinstance(art_sha_hex, str) and len(art_sha_hex) == 64:
+            try:
+                target_digest = bytes.fromhex(art_sha_hex)
+            except ValueError:
+                target_digest = None
+            try:
+                art_bytes = art_utf8.encode("utf-8")
+            except UnicodeEncodeError:
+                art_bytes = None
+            check(
+                target_digest is not None
+                and art_bytes is not None
+                and hashlib.sha256(art_bytes).hexdigest() == art_sha_hex,
+                "cited_artifact_sha256_hex matches SHA-256 of cited_artifact_utf8",
+            )
+        else:
+            check(False, "cited_artifact_utf8 and 64-hex cited_artifact_sha256_hex are required")
+
+        prof = doc.get("profile_for_these_cases")
+        citation_label: int | None = None
+        if isinstance(prof, dict):
+            raw_lbl = prof.get("citation_header_label")
+            if type(raw_lbl) is int and raw_lbl <= -65537:
+                citation_label = raw_lbl
+            check(
+                citation_label is not None,
+                f"citation_header_label is in COSE private-use range (<= -65537): {raw_lbl!r}",
+            )
+            check(
+                prof.get("selected_carrier") == "protected_header" and prof.get("exclusive_carriage") is True,
+                "profile_for_these_cases selects exclusive protected_header carriage",
+            )
+        else:
+            check(False, "profile_for_these_cases must be a JSON object")
+
+        cases = doc.get("cases")
+        expected_ids = [
+            "opaque_attached_payload_scoped_match",
+            "detached_signing_input_unavailable_header_read_only",
+        ]
+        cases_by_id: dict[str, dict[str, Any]] = {}
+        if isinstance(cases, list) and len(cases) == 2 and all(isinstance(c, dict) for c in cases):
+            for c in cases:
+                cid = c.get("id")
+                if isinstance(cid, str) and cid not in cases_by_id:
+                    cases_by_id[cid] = c
+        check(
+            set(cases_by_id.keys()) == set(expected_ids),
+            "cases contains the exact two Section 6 carrier-placement cases",
+        )
+
+        parsed_cases: dict[str, ParsedSign1] = {}
+        ctis: dict[str, bytes] = {}
+        iss_vals: set[str] = set()
+        sub_vals: set[str] = set()
+        cited_digests: dict[str, bytes] = {}
+
+        for cid in expected_ids:
+            cobj = cases_by_id.get(cid)
+            if not isinstance(cobj, dict):
+                check(False, f"{cid}: case missing")
+                continue
+            stmt_hex = cobj.get("statement_hex")
+            given = cobj.get("given")
+            expected = cobj.get("expected")
+            if not isinstance(stmt_hex, str) or not isinstance(given, dict) or not isinstance(expected, dict):
+                check(False, f"{cid}: statement_hex, given, and expected are required")
+                continue
+            try:
+                raw = bytes.fromhex(stmt_hex)
+                s = open_sign1(raw, strict=strict)
+                check(s.tagged, f"{cid}: decoded strict RFC 8949 Tag 18 COSE_Sign1 ({len(raw)}B)")
+            except (ValueError, Malformed) as exc:
+                check(False, f"{cid}: COSE_Sign1 decode failed: {exc}")
+                continue
+            parsed_cases[cid] = s
+            check(len(s.unprotected) == 0, f"{cid}: unprotected header is empty")
+            ok_alg, alg_v = _get_int_key(s.protected_map, ALG)
+            check(ok_alg and type(alg_v) is int and alg_v == EDDSA, f"{cid}: protected header alg == EdDSA (-8)")
+            ok_cty, cty_v = _get_int_key(s.protected_map, CONTENT_TYPE)
+            check(
+                ok_cty and cty_v == "application/octet-stream",
+                f"{cid}: protected header content_type == application/octet-stream",
+            )
+
+            ok_cwt, cwt_v = _get_int_key(s.protected_map, CWT_CLAIMS)
+            if ok_cwt and isinstance(cwt_v, dict):
+                ok_iss, iss_v = _get_int_key(cwt_v, ISS)
+                ok_sub, sub_v = _get_int_key(cwt_v, SUB)
+                ok_cti, cti_v = _get_int_key(cwt_v, CTI)
+                check(
+                    ok_iss and isinstance(iss_v, str) and ok_sub and isinstance(sub_v, str) and ok_cti and isinstance(cti_v, bytes) and bool(cti_v),
+                    f"{cid}: CWT claims carry iss, sub, and non-empty bstr cti",
+                )
+                if isinstance(iss_v, str):
+                    iss_vals.add(iss_v)
+                if isinstance(sub_v, str):
+                    sub_vals.add(sub_v)
+                if isinstance(cti_v, bytes):
+                    ctis[cid] = cti_v
+            else:
+                check(False, f"{cid}: CWT claims map (label 15) missing")
+
+            prot_state, prot_dig = (
+                _extract_single_sha256_citation(s.protected_map, citation_label)
+                if citation_label is not None
+                else ("ABSENT", None)
+            )
+            unprot_present = citation_label is not None and _get_int_key(s.unprotected, citation_label)[0]
+            check(prot_state == "ONE", f"{cid}: protected header carries exactly ONE SHA-256 citation")
+            if prot_dig is not None and target_digest is not None:
+                check(prot_dig == target_digest, f"{cid}: protected header citation digest matches cited artifact")
+                cited_digests[cid] = prot_dig
+
+            sel_carrier = str(given.get("selected_carrier") or "")
+            pl_state = str(given.get("payload_state") or "")
+            sig_verified = False
+
+            if cid == "opaque_attached_payload_scoped_match":
+                check(
+                    sel_carrier == "protected_header" and pl_state == "attached_opaque",
+                    f"{cid}: given matches protected_header + attached_opaque",
+                )
+                check(isinstance(s.payload, bytes) and len(s.payload) > 0, f"{cid}: attached payload present ({len(s.payload) if s.payload else 0}B)")
+                opaque_non_cbor = False
+                if isinstance(s.payload, bytes):
+                    try:
+                        parse_cbor_exact(s.payload, strict=False)
+                    except Malformed:
+                        opaque_non_cbor = True
+                check(opaque_non_cbor, f"{cid}: attached payload is opaque (not well-formed CBOR)")
+                if vk is not None and isinstance(s.payload, bytes):
+                    tbs = to_be_signed(s.protected, s.payload, b"")
+                    sig_verified = signature_ok(vk, s.signature, tbs)
+                    check(sig_verified, f"{cid}: Ed25519 signature valid over raw protected + attached payload")
+                    # Negative check: flipping 1 bit of the citation digest in raw protected header must invalidate signature
+                    if prot_dig is not None and prot_dig in s.protected:
+                        pos = s.protected.index(prot_dig)
+                        tampered_p = bytearray(s.protected)
+                        tampered_p[pos] ^= 0x01
+                        check(
+                            not signature_ok(vk, s.signature, to_be_signed(bytes(tampered_p), s.payload, b"")),
+                            f"{cid}: signature fails when 1 bit of protected citation digest flips",
+                        )
+                    else:
+                        check(False, f"{cid}: could not locate citation digest bytes in raw protected header")
+                else:
+                    check(False, f"{cid}: verifier key or attached payload unavailable")
+            else:
+                check(
+                    sel_carrier == "protected_header" and pl_state == "detached_signing_input_unavailable",
+                    f"{cid}: given matches protected_header + detached_signing_input_unavailable",
+                )
+                check(s.payload is None, f"{cid}: payload element is CBOR nil (detached)")
+                if vk is not None:
+                    # Explicit negative detached checks (evaluated WITHOUT generator_disclosure!)
+                    check(
+                        not signature_ok(vk, s.signature, to_be_signed(s.protected, b"", b"")),
+                        f"{cid}: signature fails over empty detached payload b''",
+                    )
+                    check(
+                        not signature_ok(vk, s.signature, to_be_signed(s.protected, b"\x00" * 32, b"")),
+                        f"{cid}: signature fails over wrong all-zero detached payload",
+                    )
+                else:
+                    check(False, f"{cid}: verifier key unavailable")
+
+            if target_digest is not None:
+                computed = _report_section6_carrier(
+                    sel_carrier, pl_state, sig_verified, prot_state, prot_dig, unprot_present, target_digest
+                )
+                req_fields = (
+                    "whole_statement_carriage",
+                    "authenticated_selected_citation_match",
+                    "match_scope",
+                    "protected_header_citation",
+                    "unprotected_citation",
+                )
+                check(
+                    set(expected.keys()) == set(req_fields),
+                    f"{cid}: expected object has exact 5 Section 6 reporting fields",
+                )
+                for field in req_fields:
+                    check(
+                        computed.get(field) == expected.get(field),
+                        f"{cid}: {field} == {expected.get(field)!r}",
+                    )
+                cases_summary[cid] = {"size_bytes": len(raw), "computed": computed}
+
+        check(len(ctis) == 2 and len(set(ctis.values())) == 2, "Case A and Case B have distinct cti values")
+        check(len(iss_vals) == 1 and len(sub_vals) == 1, "Case A and Case B share identical iss and sub")
+        check(
+            len(cited_digests) == 2 and len(set(cited_digests.values())) == 1,
+            "Case A and Case B cite identical artifact SHA-256 digest",
+        )
+
+        # Post-evaluation reviewer controls using generator_disclosure (never fed into Case B evaluation)
+        gd = doc.get("generator_disclosure")
+        if isinstance(gd, dict) and isinstance(gd.get("detached_payload_hex"), str) and isinstance(gd.get("detached_payload_sha256_hex"), str):
+            try:
+                det_bytes = bytes.fromhex(gd["detached_payload_hex"])
+            except ValueError:
+                det_bytes = None
+            check(
+                det_bytes is not None and sha256_hex(det_bytes) == gd["detached_payload_sha256_hex"],
+                "control: disclosed detached bytes match generator_disclosure.detached_payload_sha256_hex",
+            )
+            sa = parsed_cases.get("opaque_attached_payload_scoped_match")
+            sb = parsed_cases.get("detached_signing_input_unavailable_header_read_only")
+            if vk is not None and det_bytes is not None and sa is not None and sb is not None:
+                check(
+                    signature_ok(vk, sb.signature, to_be_signed(sb.protected, det_bytes, b"")),
+                    "control: Case B signature is cryptographically valid over disclosed detached bytes",
+                )
+                check(
+                    not signature_ok(vk, sa.signature, to_be_signed(sa.protected, det_bytes, b"")),
+                    "control: Case A signature fails when payload is swapped with Case B detached bytes",
+                )
+            else:
+                check(False, "control: missing key, detached bytes, or parsed cases")
+        else:
+            check(False, "generator_disclosure.detached_payload_hex and sha256_hex are required")
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": failed == 0,
+                    "failed": failed,
+                    "checks": len(lines),
+                    "strict_canonical": strict,
+                    "vector_sha256": vec_sha256,
+                    "cases": cases_summary,
+                    "lines": lines,
+                },
+                indent=2,
+            )
+        )
+    else:
+        for line in lines:
+            print(line)
+        print(f"{'ALL OK' if failed == 0 else 'FAILED'}: {failed} check(s) failed ({len(lines)} checks)")
+    return 0 if failed == 0 else 1
+
+
 def cmd_inspect_batch(strict: bool = True) -> int:
     for raw_line in sys.stdin:
         hx = raw_line.strip()
@@ -980,7 +1365,7 @@ def cmd_inspect_batch(strict: bool = True) -> int:
 def main() -> int:
     if len(sys.argv) < 2:
         print(
-            "Usage: verify_cleanroom.py <verify <dir> [--json] [--allow-noncanonical] | verify-triad <triad.json> [--json] [--allow-noncanonical] | inspect-batch [--allow-noncanonical]>",
+            "Usage: verify_cleanroom.py <verify <dir> [--json] [--allow-noncanonical] | verify-triad <triad.json> [--json] [--allow-noncanonical] | verify-placement <pair.json> [--json] [--allow-noncanonical] | inspect-batch [--allow-noncanonical]>",
             file=sys.stderr,
         )
         return 2
@@ -996,6 +1381,11 @@ def main() -> int:
             return 2
         as_json = "--json" in sys.argv[3:]
         return cmd_verify_triad(Path(sys.argv[2]), as_json=as_json, strict=strict)
+    if mode == "verify-placement":
+        if len(sys.argv) < 3:
+            return 2
+        as_json = "--json" in sys.argv[3:]
+        return cmd_verify_placement(Path(sys.argv[2]), as_json=as_json, strict=strict)
     if mode == "inspect-batch":
         return cmd_inspect_batch(strict=strict)
     return 2

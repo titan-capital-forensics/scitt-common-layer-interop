@@ -701,6 +701,463 @@ fn cmd_verify_triad(triad_path: &Path, strict: bool) -> ExitCode {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct PlacementFile {
+    test_only_key: TriadKey,
+    cited_artifact_utf8: String,
+    cited_artifact_sha256_hex: String,
+    profile_for_these_cases: PlacementProfile,
+    generator_disclosure: PlacementDisclosure,
+    cases: Vec<PlacementCase>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlacementProfile {
+    citation_header_label: i128,
+    selected_carrier: String,
+    exclusive_carriage: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlacementDisclosure {
+    detached_payload_hex: String,
+    detached_payload_sha256_hex: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlacementCase {
+    id: String,
+    statement_hex: String,
+    given: PlacementGiven,
+    expected: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlacementGiven {
+    selected_carrier: String,
+    payload_state: String,
+}
+
+fn extract_single_sha256_citation(
+    header_map: &[(CborValue, CborValue)],
+    label: i128,
+) -> (&'static str, Option<Vec<u8>>) {
+    let Some(val) = map_get(header_map, label) else {
+        return ("ABSENT", None);
+    };
+    let CborValue::Array(items) = val else {
+        return ("MALFORMED", None);
+    };
+    if items.len() != 1 {
+        return ("MALFORMED", None);
+    }
+    let CborValue::Map(entry) = &items[0] else {
+        return ("MALFORMED", None);
+    };
+    if entry.len() != 2 {
+        return ("MALFORMED", None);
+    }
+    let alg_ok = matches!(map_get(entry, 1), Some(CborValue::Nint(n)) if *n == SHA256_COSE_ALG);
+    let dig = match map_get(entry, 2) {
+        Some(CborValue::Bstr(b)) if b.len() == 32 => Some(b.clone()),
+        _ => None,
+    };
+    if alg_ok {
+        if let Some(d) = dig {
+            return ("ONE", Some(d));
+        }
+    }
+    ("MALFORMED", None)
+}
+
+fn report_section6_carrier(
+    selected_carrier: &str,
+    payload_state: &str,
+    sig_verified: bool,
+    prot_state: &str,
+    prot_digest: Option<&[u8]>,
+    unprot_present: bool,
+    target_digest: &[u8],
+) -> BTreeMap<String, String> {
+    let unprot_status = if unprot_present { "PRESENT" } else { "ABSENT" };
+    let prot_status = match prot_state {
+        "ABSENT" => "ABSENT",
+        "ONE" => {
+            if sig_verified {
+                "AUTHENTICATED"
+            } else {
+                "READ_BUT_UNAUTHENTICATED"
+            }
+        }
+        _ => "MALFORMED",
+    };
+
+    let (auth_match, scope) =
+        if selected_carrier == "protected_header" && payload_state == "attached_opaque" && sig_verified
+        {
+            let matched = prot_state == "ONE" && prot_digest == Some(target_digest);
+            (
+                if matched { "MATCHES" } else { "NO_MATCH" },
+                "PROTECTED_HEADER_CITATION_ONLY",
+            )
+        } else {
+            ("NOT_EVALUATED", "NONE")
+        };
+
+    let mut out = BTreeMap::new();
+    out.insert("whole_statement_carriage".into(), "INDETERMINATE".into());
+    out.insert("authenticated_selected_citation_match".into(), auth_match.into());
+    out.insert("match_scope".into(), scope.into());
+    out.insert("protected_header_citation".into(), prot_status.into());
+    out.insert("unprotected_citation".into(), unprot_status.into());
+    out
+}
+
+fn ed_verify_strict(vk: &EdVerifyingKey, msg: &[u8], sig_bytes: &[u8]) -> bool {
+    EdSignature::from_slice(sig_bytes)
+        .map(|sig| vk.verify_strict(msg, &sig).is_ok())
+        .unwrap_or(false)
+}
+
+fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<String>) {
+    let mut failed = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut check = |ok: bool, text: String| {
+        lines.push(format!("{}{}", if ok { "OK   " } else { "FAIL " }, text));
+        if !ok {
+            failed += 1;
+        }
+    };
+
+    let raw_bytes = match fs::read(placement_path) {
+        Ok(b) => b,
+        Err(e) => {
+            check(false, format!("read {}: {e}", placement_path.display()));
+            return (failed, lines);
+        }
+    };
+    let doc: PlacementFile = match serde_json::from_slice(&raw_bytes) {
+        Ok(d) => d,
+        Err(e) => {
+            check(false, format!("parse JSON {}: {e}", placement_path.display()));
+            return (failed, lines);
+        }
+    };
+
+    let expected_seed_hex = sha256_hex(doc.test_only_key.seed_label_ascii.as_bytes());
+    check(
+        doc.test_only_key.seed_hex == expected_seed_hex,
+        "seed_hex matches SHA-256 of seed_label_ascii".into(),
+    );
+
+    if let Ok(seed_bytes) = hex::decode(&doc.test_only_key.seed_hex) {
+        if let Ok(seed_arr) = <[u8; 32]>::try_from(seed_bytes.as_slice()) {
+            let sk = EdSigningKey::from_bytes(&seed_arr);
+            let derived_raw = hex::encode(sk.verifying_key().as_bytes());
+            check(
+                derived_raw == doc.test_only_key.public_key_raw_hex,
+                "public_key_raw_hex derived from seed".into(),
+            );
+        } else {
+            check(false, "seed_hex is not 32 bytes".into());
+        }
+    } else {
+        check(false, "seed_hex invalid hex".into());
+    }
+
+    let mut vk_opt: Option<EdVerifyingKey> = None;
+    match EdVerifyingKey::from_public_key_pem(&doc.test_only_key.public_key_pem) {
+        Ok(vk) => {
+            check(
+                hex::encode(vk.as_bytes()) == doc.test_only_key.public_key_raw_hex,
+                "public_key_pem matches public_key_raw_hex".into(),
+            );
+            vk_opt = Some(vk);
+        }
+        Err(e) => check(false, format!("public_key_pem invalid: {e}")),
+    }
+
+    let target_digest = sha256_bytes(doc.cited_artifact_utf8.as_bytes());
+    check(
+        hex::encode(&target_digest) == doc.cited_artifact_sha256_hex,
+        "cited_artifact_sha256_hex matches SHA-256 of cited_artifact_utf8".into(),
+    );
+
+    let citation_label = doc.profile_for_these_cases.citation_header_label;
+    check(
+        citation_label <= -65537,
+        format!("citation_header_label is in COSE private-use range (<= -65537): {citation_label}"),
+    );
+    check(
+        doc.profile_for_these_cases.selected_carrier == "protected_header"
+            && doc.profile_for_these_cases.exclusive_carriage,
+        "profile_for_these_cases selects exclusive protected_header carriage".into(),
+    );
+
+    let expected_ids = [
+        "opaque_attached_payload_scoped_match",
+        "detached_signing_input_unavailable_header_read_only",
+    ];
+    let mut by_id: BTreeMap<String, &PlacementCase> = BTreeMap::new();
+    for c in &doc.cases {
+        by_id.insert(c.id.clone(), c);
+    }
+    check(
+        doc.cases.len() == 2 && expected_ids.iter().all(|id| by_id.contains_key(*id)),
+        "cases contains the exact two Section 6 carrier-placement cases".into(),
+    );
+
+    let mut parsed_map: BTreeMap<&str, ParsedSign1> = BTreeMap::new();
+    let mut ctis: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut iss_vals: BTreeSet<String> = BTreeSet::new();
+    let mut sub_vals: BTreeSet<String> = BTreeSet::new();
+    let mut cited_digests: BTreeSet<Vec<u8>> = BTreeSet::new();
+
+    for cid in expected_ids {
+        let Some(cobj) = by_id.get(cid) else {
+            check(false, format!("{cid}: missing case"));
+            continue;
+        };
+        let raw = match hex::decode(&cobj.statement_hex) {
+            Ok(b) => b,
+            Err(e) => {
+                check(false, format!("{cid}: statement_hex decode failed: {e}"));
+                continue;
+            }
+        };
+        let s = match open_sign1(&raw, strict) {
+            Ok(p) => {
+                check(
+                    p.tagged,
+                    format!("{cid}: decoded strict RFC 8949 Tag 18 COSE_Sign1 ({}B)", raw.len()),
+                );
+                p
+            }
+            Err(e) => {
+                check(false, format!("{cid}: COSE_Sign1 decode failed: {e}"));
+                continue;
+            }
+        };
+
+        let unprot_slice = &s.raw_bytes[s.unprotected_span.0..s.unprotected_span.1];
+        let unprot_pairs = match parse_cbor_exact(unprot_slice, strict) {
+            Ok(item) => match item.value {
+                CborValue::Map(m) => m,
+                _ => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        check(unprot_pairs.is_empty(), format!("{cid}: unprotected header is empty"));
+
+        let alg_ok = matches!(map_get(&s.protected_map, ALG), Some(CborValue::Nint(n)) if *n == EDDSA);
+        check(alg_ok, format!("{cid}: protected header alg == EdDSA (-8)"));
+
+        let cty_ok = matches!(
+            map_get(&s.protected_map, CONTENT_TYPE),
+            Some(CborValue::Tstr(t)) if t == "application/octet-stream"
+        );
+        check(cty_ok, format!("{cid}: protected header content_type == application/octet-stream"));
+
+        if let Some(CborValue::Map(cwt)) = map_get(&s.protected_map, CWT_CLAIMS) {
+            let iss_opt = match map_get(cwt, ISS) {
+                Some(CborValue::Tstr(v)) => Some(v.clone()),
+                _ => None,
+            };
+            let sub_opt = match map_get(cwt, SUB) {
+                Some(CborValue::Tstr(v)) => Some(v.clone()),
+                _ => None,
+            };
+            let cti_opt = match map_get(cwt, CTI) {
+                Some(CborValue::Bstr(v)) if !v.is_empty() => Some(v.clone()),
+                _ => None,
+            };
+            check(
+                iss_opt.is_some() && sub_opt.is_some() && cti_opt.is_some(),
+                format!("{cid}: CWT claims carry iss, sub, and non-empty bstr cti"),
+            );
+            if let Some(v) = iss_opt {
+                iss_vals.insert(v);
+            }
+            if let Some(v) = sub_opt {
+                sub_vals.insert(v);
+            }
+            if let Some(v) = cti_opt {
+                ctis.insert(v);
+            }
+        } else {
+            check(false, format!("{cid}: CWT claims map (label 15) missing"));
+        }
+
+        let (prot_state, prot_dig) = extract_single_sha256_citation(&s.protected_map, citation_label);
+        let unprot_present = map_get(&unprot_pairs, citation_label).is_some();
+        check(
+            prot_state == "ONE",
+            format!("{cid}: protected header carries exactly ONE SHA-256 citation"),
+        );
+        if let Some(ref dig) = prot_dig {
+            check(
+                dig.as_slice() == target_digest.as_slice(),
+                format!("{cid}: protected header citation digest matches cited artifact"),
+            );
+            cited_digests.insert(dig.clone());
+        }
+
+        let mut sig_verified = false;
+        if cid == "opaque_attached_payload_scoped_match" {
+            check(
+                cobj.given.selected_carrier == "protected_header"
+                    && cobj.given.payload_state == "attached_opaque",
+                format!("{cid}: given matches protected_header + attached_opaque"),
+            );
+            let pl_present = s.payload.as_ref().map(|b| !b.is_empty()).unwrap_or(false);
+            check(
+                pl_present,
+                format!(
+                    "{cid}: attached payload present ({}B)",
+                    s.payload.as_ref().map(|b| b.len()).unwrap_or(0)
+                ),
+            );
+            let opaque_non_cbor = s
+                .payload
+                .as_ref()
+                .map(|b| parse_cbor_exact(b, false).is_err())
+                .unwrap_or(false);
+            check(
+                opaque_non_cbor,
+                format!("{cid}: attached payload is opaque (not well-formed CBOR)"),
+            );
+            if let (Some(vk), Some(pl)) = (vk_opt.as_ref(), s.payload.as_deref()) {
+                let tbs = to_be_signed(&s.protected, pl, b"");
+                sig_verified = ed_verify_strict(vk, &tbs, &s.signature);
+                check(
+                    sig_verified,
+                    format!("{cid}: Ed25519 verify_strict valid over raw protected + attached payload"),
+                );
+                if let Some(ref dig) = prot_dig {
+                    if let Some(pos) = s.protected.windows(dig.len()).position(|w| w == dig.as_slice()) {
+                        let mut tampered_p = s.protected.clone();
+                        tampered_p[pos] ^= 0x01;
+                        let tampered_tbs = to_be_signed(&tampered_p, pl, b"");
+                        check(
+                            !ed_verify_strict(vk, &tampered_tbs, &s.signature),
+                            format!("{cid}: signature fails when 1 bit of protected citation digest flips"),
+                        );
+                    } else {
+                        check(false, format!("{cid}: citation digest bytes not found in raw protected header"));
+                    }
+                }
+            } else {
+                check(false, format!("{cid}: verifier key or attached payload unavailable"));
+            }
+        } else {
+            check(
+                cobj.given.selected_carrier == "protected_header"
+                    && cobj.given.payload_state == "detached_signing_input_unavailable",
+                format!("{cid}: given matches protected_header + detached_signing_input_unavailable"),
+            );
+            check(s.payload.is_none(), format!("{cid}: payload element is CBOR nil (detached)"));
+            if let Some(vk) = vk_opt.as_ref() {
+                check(
+                    !ed_verify_strict(vk, &to_be_signed(&s.protected, b"", b""), &s.signature),
+                    format!("{cid}: signature fails over empty detached payload b''"),
+                );
+                check(
+                    !ed_verify_strict(vk, &to_be_signed(&s.protected, &[0u8; 32], b""), &s.signature),
+                    format!("{cid}: signature fails over wrong all-zero detached payload"),
+                );
+            } else {
+                check(false, format!("{cid}: verifier key unavailable"));
+            }
+        }
+
+        let computed = report_section6_carrier(
+            &cobj.given.selected_carrier,
+            &cobj.given.payload_state,
+            sig_verified,
+            prot_state,
+            prot_dig.as_deref(),
+            unprot_present,
+            &target_digest,
+        );
+        let req_fields = [
+            "whole_statement_carriage",
+            "authenticated_selected_citation_match",
+            "match_scope",
+            "protected_header_citation",
+            "unprotected_citation",
+        ];
+        check(
+            cobj.expected.len() == req_fields.len()
+                && req_fields.iter().all(|f| cobj.expected.contains_key(*f)),
+            format!("{cid}: expected object has exact 5 Section 6 reporting fields"),
+        );
+        for f in req_fields {
+            check(
+                computed.get(f) == cobj.expected.get(f),
+                format!("{cid}: {f} == {:?}", cobj.expected.get(f)),
+            );
+        }
+
+        parsed_map.insert(cid, s);
+    }
+
+    check(ctis.len() == 2, "Case A and Case B have distinct cti values".into());
+    check(
+        iss_vals.len() == 1 && sub_vals.len() == 1,
+        "Case A and Case B share identical iss and sub".into(),
+    );
+    check(
+        cited_digests.len() == 1,
+        "Case A and Case B cite identical artifact SHA-256 digest".into(),
+    );
+
+    // Post-evaluation reviewer controls using generator_disclosure
+    match hex::decode(&doc.generator_disclosure.detached_payload_hex) {
+        Ok(det_bytes) => {
+            check(
+                sha256_hex(&det_bytes) == doc.generator_disclosure.detached_payload_sha256_hex,
+                "control: disclosed detached bytes match generator_disclosure.detached_payload_sha256_hex".into(),
+            );
+            if let (Some(vk), Some(sa), Some(sb)) = (
+                vk_opt.as_ref(),
+                parsed_map.get("opaque_attached_payload_scoped_match"),
+                parsed_map.get("detached_signing_input_unavailable_header_read_only"),
+            ) {
+                check(
+                    ed_verify_strict(vk, &to_be_signed(&sb.protected, &det_bytes, b""), &sb.signature),
+                    "control: Case B signature is cryptographically valid over disclosed detached bytes".into(),
+                );
+                check(
+                    !ed_verify_strict(vk, &to_be_signed(&sa.protected, &det_bytes, b""), &sa.signature),
+                    "control: Case A signature fails when payload is swapped with Case B detached bytes".into(),
+                );
+            } else {
+                check(false, "control: missing key or parsed cases".into());
+            }
+        }
+        Err(e) => check(false, format!("control: invalid detached_payload_hex: {e}")),
+    }
+
+    (failed, lines)
+}
+
+fn cmd_verify_placement(placement_path: &Path, strict: bool) -> ExitCode {
+    let (failed, lines) = verify_placement_file(placement_path, strict);
+    for line in &lines {
+        println!("{line}");
+    }
+    println!(
+        "{}: {failed} check(s) failed ({} checks)",
+        if failed == 0 { "ALL OK" } else { "FAILED" },
+        lines.len()
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn cmd_inspect_batch(strict: bool) -> ExitCode {
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
@@ -766,13 +1223,14 @@ fn cmd_verify_es256(pem_path: &Path, tbs_hex: &str, sig_hex: &str) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | verify-triad <triad.json> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
+        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | verify-triad <triad.json> [--allow-noncanonical] | verify-placement <pair.json> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
         return ExitCode::from(2);
     }
     let strict = !args.iter().any(|a| a == "--allow-noncanonical");
     match args[1].as_str() {
         "verify" if args.len() >= 3 => cmd_verify(Path::new(&args[2]), strict),
         "verify-triad" if args.len() >= 3 => cmd_verify_triad(Path::new(&args[2]), strict),
+        "verify-placement" if args.len() >= 3 => cmd_verify_placement(Path::new(&args[2]), strict),
         "inspect-batch" => cmd_inspect_batch(strict),
         "verify-es256" if args.len() >= 5 => {
             cmd_verify_es256(Path::new(&args[2]), &args[3], &args[4])
@@ -847,5 +1305,47 @@ mod tests {
         let (arr_failed, _) = verify_triad_file(&tmp_a, true);
         let _ = fs::remove_file(&tmp_a);
         assert!(arr_failed > 0, "expected non-map s3 payload to fail without panicking");
+    }
+
+    #[test]
+    fn verify_placement_strict_passes_and_rejects_tamper() {
+        let pl_path = Path::new("../vectors/section_6_carrier_placement/carrier_placement_pair.json");
+        let (failed, lines) = verify_placement_file(pl_path, true);
+        assert_eq!(failed, 0, "expected strict placement verification to pass: {lines:?}");
+
+        let base_val: serde_json::Value =
+            serde_json::from_slice(&fs::read(pl_path).expect("read placement")).expect("json");
+
+        // 1. Tampered Case A signature rejected
+        let mut val_sig = base_val.clone();
+        let hex_a = val_sig["cases"][0]["statement_hex"].as_str().expect("case A hex");
+        let mut bytes_a = hex::decode(hex_a).expect("decode");
+        let last = bytes_a.len() - 1;
+        bytes_a[last] ^= 0x01;
+        val_sig["cases"][0]["statement_hex"] = serde_json::Value::String(hex::encode(bytes_a));
+        let tmp_s = unique_tmp_path("pl_tamper_sig");
+        fs::write(&tmp_s, serde_json::to_vec(&val_sig).expect("ser")).expect("write tmp");
+        let (sig_failed, _) = verify_placement_file(&tmp_s, true);
+        let _ = fs::remove_file(&tmp_s);
+        assert!(sig_failed > 0, "expected tampered Case A signature to fail");
+
+        // 2. Non-private-use citation_header_label (-100) rejected
+        let mut val_lbl = base_val.clone();
+        val_lbl["profile_for_these_cases"]["citation_header_label"] = serde_json::json!(-100);
+        let tmp_l = unique_tmp_path("pl_bad_label");
+        fs::write(&tmp_l, serde_json::to_vec(&val_lbl).expect("ser")).expect("write tmp");
+        let (lbl_failed, _) = verify_placement_file(&tmp_l, true);
+        let _ = fs::remove_file(&tmp_l);
+        assert!(lbl_failed > 0, "expected non-private-use label -100 to fail");
+
+        // 3. Falsified Case B expected field rejected
+        let mut val_exp = base_val.clone();
+        val_exp["cases"][1]["expected"]["protected_header_citation"] =
+            serde_json::Value::String("AUTHENTICATED".into());
+        let tmp_e = unique_tmp_path("pl_bad_expected");
+        fs::write(&tmp_e, serde_json::to_vec(&val_exp).expect("ser")).expect("write tmp");
+        let (exp_failed, _) = verify_placement_file(&tmp_e, true);
+        let _ = fs::remove_file(&tmp_e);
+        assert!(exp_failed > 0, "expected falsified Case B expected field to fail");
     }
 }

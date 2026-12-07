@@ -130,7 +130,50 @@ def main() -> int:
     d_same_cti["s3_cti_hex"] = d_same_cti["shared_cti_hex"]
     _expect_triad_fails(d_same_cti, "s3_cti_hex == shared_cti_hex")
 
-    print("ALL 30 PY_CLEANROOM RFC 8949 §4.2 & TRIAD TESTS PASSED")
+    # 11. Section 6 carrier-placement pair strict verification + negative regressions
+    placement_path = (
+        Path(__file__).resolve().parent.parent
+        / "vectors"
+        / "section_6_carrier_placement"
+        / "carrier_placement_pair.json"
+    )
+    if vc.cmd_verify_placement(placement_path, as_json=False, strict=True) != 0:
+        raise AssertionError("Expected verify-placement to pass on carrier_placement_pair.json")
+
+    def _expect_placement_fails(payload_obj: object, label: str) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf3:
+            json.dump(payload_obj, tf3)
+            p3 = Path(tf3.name)
+        try:
+            if vc.cmd_verify_placement(p3, as_json=False, strict=True) == 0:
+                raise AssertionError(f"Expected verify-placement to reject {label}")
+        finally:
+            p3.unlink(missing_ok=True)
+
+    base_pl = json.loads(placement_path.read_text(encoding="utf-8"))
+    _expect_placement_fails([], "non-object JSON root []")
+    if vc.cmd_verify_placement(Path("/nonexistent/placement_missing.json"), as_json=False, strict=True) == 0:
+        raise AssertionError("Expected verify-placement to fail cleanly on missing file")
+    # Tampered Case A signature must fail
+    d_sig = json.loads(json.dumps(base_pl))
+    a_bytes = bytearray.fromhex(d_sig["cases"][0]["statement_hex"])
+    a_bytes[-1] ^= 0x01
+    d_sig["cases"][0]["statement_hex"] = a_bytes.hex()
+    _expect_placement_fails(d_sig, "tampered Case A signature")
+    # Non-private-use header label (-100) must fail
+    d_lbl = json.loads(json.dumps(base_pl))
+    d_lbl["profile_for_these_cases"]["citation_header_label"] = -100
+    _expect_placement_fails(d_lbl, "non-private-use citation_header_label (-100)")
+    # Falsified Case B expected field (claiming AUTHENTICATED without detached bytes) must fail
+    d_exp = json.loads(json.dumps(base_pl))
+    d_exp["cases"][1]["expected"]["protected_header_citation"] = "AUTHENTICATED"
+    _expect_placement_fails(d_exp, "falsified Case B expected protected_header_citation")
+    # Lone UTF-16 surrogate in cited_artifact_utf8 must record failure cleanly (no unhandled UnicodeEncodeError)
+    d_sur = json.loads(json.dumps(base_pl))
+    d_sur["cited_artifact_utf8"] = "\ud800"
+    _expect_placement_fails(d_sur, "lone surrogate in cited_artifact_utf8")
+
+    print("ALL 37 PY_CLEANROOM RFC 8949 §4.2, TRIAD & SECTION 6 PLACEMENT TESTS PASSED")
     return 0
 
 
