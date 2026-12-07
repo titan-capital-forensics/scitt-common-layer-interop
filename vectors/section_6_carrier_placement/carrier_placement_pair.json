@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "INDETERMINATE"
+      },
+      "given": {
+        "payload_state": "attached_opaque",
+        "selected_carrier": "protected_header"
+      },
+      "id": "opaque_attached_payload_scoped_match",
+      "statement_hex": "d2845891a401270378186170706c69636174696f6e2f6f637465742d73747265616d0fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007502122232425262728292a2b2c2d2e2f303a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba05821ff4fff0bc0f4edad3462c5e64e6bfc7446b0e3f65bad5b6704c8664e1aae4a624958405e6518c46a49a9b4e55a6926f4effcfd6fac916c7d0afdc7e10017ed5a4b181ddfe4e59f71e244e009452c2505512d4dc8d8cec3e8a42b6be62e14f894b51108"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "INDETERMINATE"
+      },
+      "given": {
+        "payload_state": "detached_signing_input_unavailable",
+        "selected_carrier": "protected_header"
+      },
+      "id": "detached_signing_input_unavailable_header_read_only",
+      "statement_hex": "d2845891a401270378186170706c69636174696f6e2f6f637465742d73747265616d0fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007503132333435363738393a3b3c3d3e3f403a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f658405c0beffd65da82c7302b95ac18097ad9af14db9a1406bd558b67f7603dc1d794cf6891ee198ab3daf9a088440cdb5cafb1550f99e6f82a005dd2052a539d4409"
+    }
+  ],
+  "cited_artifact_sha256_hex": "5f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b",
+  "cited_artifact_utf8": "SCITT reference example A",
+  "description": "First pair of signed carrier-placement vectors for Section 6 of draft-mih-scitt-common-layer-00: one test-only Ed25519 key signs two statements that carry the same citation in the protected header, one with an attached opaque payload, one with a detached payload.",
+  "fixture": {
+    "list_message": "https://mailarchive.ietf.org/arch/msg/scitt/xEam8Ya4MNWOxA5oEhFOcBD3MQA/",
+    "name": "SCITT_Common_Layer_Section6_Followup.json",
+    "note": "The case ids and the expected fields are those of this fixture. The fixture itself is not part of this directory.",
+    "sha256_hex": "7b97a674a70e3979e6917b64cd24df1f6eb993aff41fc09afe021d4bd4001b41"
+  },
+  "generator_disclosure": {
+    "detached_payload_hex": "b5281d56d179a58e45081656c3487cd103f52c7e3005fb59629b801bdc31e8cc",
+    "detached_payload_sha256_hex": "a031997522709ef5d15ed842fb4d129e7a945ae9e54fb29076ab78bf8441ddea",
+    "note": "The bytes signed in the detached case. A verifier of that case does not hold them. They are disclosed so a reviewer can confirm that the signature is genuine."
+  },
+  "profile_for_these_cases": {
+    "citation_header_label": -70003,
+    "citation_header_label_note": "Private-use label. It stands in for cpb-refs, which has no assigned label.",
+    "exclusive_carriage": true,
+    "selected_carrier": "protected_header"
+  },
+  "test_only_key": {
+    "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAT6LCebpeVdxMH8naABMXr3cEGvVuIGGZDzTvNEys/gg=\n-----END PUBLIC KEY-----\n",
+    "public_key_raw_hex": "4fa2c279ba5e55dc4c1fc9da001317af77041af56e2061990f34ef344cacfe08",
+    "seed_hex": "568d8a91f68c1089c2bde520d8fed1b40db8659df165890b9c4c9e5f121c59bd",
+    "seed_label_ascii": "scitt-common-layer-interop/section_6_carrier_placement test-only Ed25519 seed v1"
+  }
+}
