@@ -56,7 +56,10 @@ label. It is not a proposal for a label.
 
 Worked out from the bytes: whether the signature verifies, whether a
 citation is present in the protected header and in the unprotected
-header, and whether the cited digest equals the artifact digest.
+header, and whether the cited digest equals the artifact digest. A
+signature counts as verified only if the protected header declares
+EdDSA (-8). A citation counts only if the label holds a list of exactly
+one map `{1: -16, 2: 32 bytes}`; anything else is reported as malformed.
 
 Given with each case, as in the fixture: the selected carrier and the
 payload state. Bytes alone do not say that a payload is opaque to a
@@ -97,12 +100,12 @@ cmp /tmp/pair.json vectors/section_6_carrier_placement/carrier_placement_pair.js
 python3 -I vectors/section_6_carrier_placement/check_placement.py vectors/section_6_carrier_placement/carrier_placement_pair.json
 ```
 
-`check_placement.py` ends with `38 of 38 checks pass`.
+`check_placement.py` ends with `45 of 45 checks pass`.
 
 With the fixture file as a second argument, the checker also runs its
 reporting rule over the eight classified cases of the fixture and
 compares the 40 expected fields. It then ends with
-`82 of 82 checks pass`.
+`89 of 89 checks pass`.
 
 ## Not covered
 

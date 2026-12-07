@@ -124,6 +124,14 @@ def _head(b, i):
 
 
 def cbor_item(b, i=0):
+    if b[i] >> 5 == 7:
+        # only false, true and nil in their one-byte form; a float such
+        # as f9 0016 must not be read as nil
+        if b[i] == 0xf6:
+            return None, i + 1
+        if b[i] in (0xf4, 0xf5):
+            return b[i] == 0xf5, i + 1
+        raise ValueError("unsupported simple value or float at %d" % i)
     mt, v, i = _head(b, i)
     if mt == 0:
         return v, i
@@ -151,12 +159,6 @@ def cbor_item(b, i=0):
     if mt == 6:
         x, i = cbor_item(b, i)
         return Tag(v, x), i
-    if mt == 7:
-        if v == 22:
-            return None, i
-        if v in (20, 21):
-            return v == 21, i
-        raise ValueError("unsupported simple/float")
     raise ValueError("bad major type")
 
 
@@ -277,12 +279,22 @@ def is_cbor_item(b):
         return False
 
 
-def citations(header, label):
-    """Digests cited under the label, or None when the label is absent."""
+def citation(header, label):
+    """(state, digest) for the label in a header.
+
+    ABSENT when the label is not there. ONE with the digest when the
+    value is a list of exactly one map {1: -16, 2: 32-byte string} and
+    nothing else. MALFORMED for anything else, including extra entries.
+    """
     if label not in header:
-        return None
-    return [c.get(2) for c in header[label]
-            if isinstance(c, dict) and c.get(1) == -16]
+        return "ABSENT", None
+    e = header[label]
+    if (not isinstance(e, list) or len(e) != 1 or not isinstance(e[0], dict)
+            or sorted(repr(k) for k in e[0]) != ["1", "2"]
+            or e[0][1] != -16 or isinstance(e[0][1], bool)
+            or not isinstance(e[0][2], bytes) or len(e[0][2]) != 32):
+        return "MALFORMED", None
+    return "ONE", e[0][2]
 
 
 def flip(b, at):
@@ -302,6 +314,26 @@ def check(ok, name, detail=""):
 def compare(tag, got, exp):
     for f in FIELDS:
         check(got[f] == exp[f], "%s %s" % (tag, f), got[f])
+
+
+def decode(tag, raw):
+    """open_sign1, or None with a failed check when the bytes are not a
+    COSE_Sign1 this reader accepts."""
+    try:
+        t = open_sign1(raw)
+        if not isinstance(t[4], dict) or not isinstance(t[1], dict):
+            raise ValueError("header is not a map")
+    except (ValueError, IndexError, TypeError, UnicodeDecodeError) as e:
+        check(False, "%s decodes as COSE_Sign1" % tag, str(e))
+        return None
+    check(True, "%s decodes as COSE_Sign1" % tag)
+    return t
+
+
+def summary():
+    n_ok = sum(RESULTS)
+    print("%d of %d checks pass" % (n_ok, len(RESULTS)))
+    return 0 if n_ok == len(RESULTS) else 1
 
 
 def main(path, fixture_path=None):
@@ -339,55 +371,79 @@ def main(path, fixture_path=None):
     label = prof["citation_header_label"]
     check(label < -65536, "citation label is in the COSE private-use range",
           str(label))
+    check(prof["selected_carrier"] == "protected_header"
+          and prof["exclusive_carriage"] is True,
+          "profile: protected header selected, exclusive carriage")
     cases = {c["id"]: c for c in data["cases"]}
     check(len(cases) == 2 == len(data["cases"]), "two cases, distinct ids")
 
     # ---- case A: attached opaque payload
     ca = cases["opaque_attached_payload_scoped_match"]
     raw_a = bytes.fromhex(ca["statement_hex"])
-    pa, ua, pla, sa, ha = open_sign1(raw_a)
+    opened_a = decode("A", raw_a)
+    if opened_a is None:
+        return summary()
+    pa, ua, pla, sa, ha = opened_a
     check(ua == {}, "A unprotected header empty")
     check(isinstance(pla, bytes) and len(pla) > 0, "A payload attached",
           "%d bytes" % len(pla))
     check(not is_cbor_item(pla), "A payload is not a well-formed CBOR item")
     check(ha.get(3) == "application/octet-stream",
           "A content type is application/octet-stream")
-    ok_a = ed25519_verify(pub, to_be_signed(pa, pla), sa)
+    given_a = ca["given"] == {"selected_carrier": prof["selected_carrier"],
+                              "payload_state": "attached_opaque"}
+    check(given_a, "A given: profile carrier, payload state attached_opaque")
+    alg_a = ha.get(1) == -8 and not isinstance(ha.get(1), bool)
+    check(alg_a, "A protected header declares EdDSA (-8)")
+    ok_a = alg_a and ed25519_verify(pub, to_be_signed(pa, pla), sa)
     check(ok_a, "A signature valid over the attached payload")
-    cit_a = citations(ha, label)
-    check(cit_a is not None and len(cit_a) == 1,
-          "A protected header carries one citation")
-    dig_a = cit_a[0] if cit_a else None
+    st_a, dig_a = citation(ha, label)
+    check(st_a == "ONE",
+          "A protected header carries exactly one well-formed citation", st_a)
     check(dig_a == artifact, "A citation is the artifact digest")
     at = pa.find(dig_a) if dig_a else -1
     check(at >= 0 and not ed25519_verify(pub, to_be_signed(flip(pa, at), pla), sa),
           "A signature fails when one bit of the citation changes")
-    if ok_a:
+    if ok_a and given_a and st_a == "ONE":
         got_a = report(ca["given"]["selected_carrier"],
                        ca["given"]["payload_state"],
                        dig_a, label in ua, VERIFIED, artifact)
         compare("A", got_a, ca["expected"])
     else:
         for f in FIELDS:
-            check(False, "A %s" % f, "not worked out: signature invalid")
+            check(False, "A %s" % f, "not worked out: a check above failed")
 
     # ---- case B: detached payload, signing input not held
     cb = cases["detached_signing_input_unavailable_header_read_only"]
     raw_b = bytes.fromhex(cb["statement_hex"])
-    pb, ub, plb, sb, hb = open_sign1(raw_b)
+    opened_b = decode("B", raw_b)
+    if opened_b is None:
+        return summary()
+    pb, ub, plb, sb, hb = opened_b
     check(ub == {}, "B unprotected header empty")
     check(plb is None, "B payload is nil (detached)")
-    cit_b = citations(hb, label)
-    check(cit_b is not None and len(cit_b) == 1,
-          "B protected header carries one citation, read without authentication")
-    dig_b = cit_b[0] if cit_b else None
+    given_b = cb["given"] == {"selected_carrier": prof["selected_carrier"],
+                              "payload_state":
+                                  "detached_signing_input_unavailable"}
+    check(given_b, "B given: profile carrier, payload state "
+                   "detached_signing_input_unavailable")
+    alg_b = hb.get(1) == -8 and not isinstance(hb.get(1), bool)
+    check(alg_b, "B protected header declares EdDSA (-8)")
+    st_b, dig_b = citation(hb, label)
+    check(st_b == "ONE", "B protected header carries exactly one well-formed "
+                         "citation, read without authentication", st_b)
     check(dig_b == artifact,
           "B citation read from the header is the artifact digest")
     check(not ed25519_verify(pub, to_be_signed(pb, b""), sb),
           "B signature does not verify over an empty payload")
-    got_b = report(cb["given"]["selected_carrier"], cb["given"]["payload_state"],
-                   dig_b, label in ub, MISSING_INPUT, artifact)
-    compare("B", got_b, cb["expected"])
+    if plb is None and given_b and st_b == "ONE":
+        got_b = report(cb["given"]["selected_carrier"],
+                       cb["given"]["payload_state"],
+                       dig_b, label in ub, MISSING_INPUT, artifact)
+        compare("B", got_b, cb["expected"])
+    else:
+        for f in FIELDS:
+            check(False, "B %s" % f, "not worked out: a check above failed")
 
     # ---- the pair
     check(dig_a is not None and dig_a == dig_b,
@@ -402,10 +458,11 @@ def main(path, fixture_path=None):
     det = bytes.fromhex(g["detached_payload_hex"])
     check(sha(det) == g["detached_payload_sha256_hex"],
           "control: disclosed detached bytes have the stated digest")
-    check(ed25519_verify(pub, to_be_signed(pb, det), sb),
+    check(alg_b and ed25519_verify(pub, to_be_signed(pb, det), sb),
           "control: B signature is valid over the disclosed detached bytes")
-    check(not ed25519_verify(pub, to_be_signed(pb, det), sa),
-          "control: A signature does not verify over B content")
+    check(not ed25519_verify(pub, to_be_signed(pa, det), sa),
+          "control: A signature does not verify when only its payload is "
+          "replaced by the detached bytes")
 
     # ---- optional: the list fixture, read as data
     if fixture_path:
@@ -434,9 +491,7 @@ def main(path, fixture_path=None):
                   "expected fields of %s equal the fixture's" % cid)
         print("fixture fields compared: %d" % n)
 
-    n_ok = sum(RESULTS)
-    print("%d of %d checks pass" % (n_ok, len(RESULTS)))
-    return 0 if n_ok == len(RESULTS) else 1
+    return summary()
 
 
 if __name__ == "__main__":
