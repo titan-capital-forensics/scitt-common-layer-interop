@@ -1,0 +1,20 @@
+vectors/section_6_carrier_placement/README.md
+  h_b75742d7f6ce42 1-119
+vectors/section_6_carrier_placement/carrier_placement_pair.json
+  h_b75742d7f6ce42 1-60
+vectors/section_6_carrier_placement/check_placement.py
+  h_b75742d7f6ce42 1-501
+vectors/section_6_carrier_placement/generate.py
+  h_b75742d7f6ce42 1-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eca7600ba3a561a977010e7b0c963ba8d845d738",
+  "prompts": {},
+  "humans": {
+    "h_b75742d7f6ce42": {
+      "author": "TITAN Capital Forensics — Shady Ismail <audit@titancapitalforensics.com>"
+    }
+  }
+}
