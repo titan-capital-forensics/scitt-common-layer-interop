@@ -1,0 +1,22 @@
+SHA256SUMS.txt
+  h_b75742d7f6ce42 3-24,34-35,42,46
+py_cleanroom/test_cleanroom.py
+  h_b75742d7f6ce42 99-133
+py_cleanroom/verify_cleanroom.py
+  h_b75742d7f6ce42 681-682,684-699,703-712,715-745,747-750,761-764,796,823-827,839,841,857-883,886-930
+rust_verifier/rust-toolchain.toml
+  h_b75742d7f6ce42 1-2
+rust_verifier/src/main.rs
+  h_b75742d7f6ce42 400-410,532-537,548,550,559-568,586-589,595-599,616-617,622-623,628-644,647-648,652-653,657-658,662-663,788-800,807,809-811,817,822-849
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "31bc9af57e22d2f74baf0bce315afd6c024a2c27",
+  "prompts": {},
+  "humans": {
+    "h_b75742d7f6ce42": {
+      "author": "TITAN Capital Forensics — Shady Ismail <audit@titancapitalforensics.com>"
+    }
+  }
+}
