@@ -397,6 +397,17 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
     }
 
     let order = ["s1", "s2", "s3", "s1_transparent"];
+    check(
+        doc.statements_hex.len() == order.len()
+            && order.iter().all(|name| doc.statements_hex.contains_key(*name)),
+        "statements_hex has exact keys s1, s2, s3, s1_transparent".into(),
+    );
+    check(
+        !doc.shared_cti_hex.is_empty()
+            && !doc.s3_cti_hex.is_empty()
+            && doc.s3_cti_hex != doc.shared_cti_hex,
+        "s3 cti differs from shared cti".into(),
+    );
     let mut parsed: BTreeMap<String, ParsedSign1> = BTreeMap::new();
     let mut payload_maps: BTreeMap<String, Vec<(CborValue, CborValue)>> = BTreeMap::new();
     let mut unprotected_maps: BTreeMap<String, Vec<(CborValue, CborValue)>> = BTreeMap::new();
@@ -518,6 +529,12 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
         sub_count == 4 && sub_set.len() == 1,
         "all 4 statements share identical sub".into(),
     );
+    if let (Some(c1), Some(c2), Some(c3)) = (ctis.get("s1"), ctis.get("s2"), ctis.get("s3")) {
+        check(
+            c1 == c2 && c3 != c1,
+            "s1 and s2 share verified cti while s3 cti is distinct".into(),
+        );
+    }
 
     if parsed.len() == 4 {
         let s1 = &parsed["s1"];
@@ -528,10 +545,9 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
             "s1 and s2 share identical protected bytes".into(),
         );
         check(s1.payload != s2.payload, "s1 and s2 payloads differ".into());
+        let empty_u = |name: &str| unprotected_maps.get(name).map(|m| m.is_empty()).unwrap_or(false);
         check(
-            unprotected_maps["s1"].is_empty()
-                && unprotected_maps["s2"].is_empty()
-                && unprotected_maps["s3"].is_empty(),
+            empty_u("s1") && empty_u("s2") && empty_u("s3"),
             "s1, s2, s3 unprotected headers are empty".into(),
         );
         check(
@@ -540,12 +556,16 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
                 && s1t.signature == s1.signature,
             "s1_transparent preserves s1 protected, payload, and signature".into(),
         );
-        let u1t = &unprotected_maps["s1_transparent"];
-        let rcpt_ok = u1t.len() == 1
-            && matches!(
-                map_get(u1t, RECEIPT_LABEL),
-                Some(CborValue::Array(arr)) if arr.len() == 1 && matches!(&arr[0], CborValue::Bstr(b) if b == doc.receipt_placeholder_ascii.as_bytes())
-            );
+        let rcpt_ok = unprotected_maps
+            .get("s1_transparent")
+            .map(|u1t| {
+                u1t.len() == 1
+                    && matches!(
+                        map_get(u1t, RECEIPT_LABEL),
+                        Some(CborValue::Array(arr)) if arr.len() == 1 && matches!(&arr[0], CborValue::Bstr(b) if b == doc.receipt_placeholder_ascii.as_bytes())
+                    )
+            })
+            .unwrap_or(false);
         check(
             rcpt_ok,
             "s1_transparent unprotected header holds placeholder receipt under label 394 only".into(),
@@ -563,14 +583,20 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
             "ToBeSigned digest survives receipt attachment".into(),
         );
 
-        let s3_pl = &payload_maps["s3"];
+        let Some(s3_pl) = payload_maps.get("s3") else {
+            check(false, "s3 payload map unavailable for reference checks".into());
+            return (failed, lines);
+        };
         let sup_cti = match map_get(s3_pl, SUPERSEDES_CTI) {
             Some(CborValue::Bstr(b)) => b.clone(),
             _ => Vec::new(),
         };
         check(
-            hex::encode(&sup_cti) == doc.s3_references.supersedes_cti_hex,
-            "s3 supersedes-cti (12) matches s3_references".into(),
+            !sup_cti.is_empty()
+                && hex::encode(&sup_cti) == doc.s3_references.supersedes_cti_hex
+                && ctis.get("s1") == Some(&sup_cti)
+                && ctis.get("s2") == Some(&sup_cti),
+            "s3 supersedes-cti (12) matches s3_references and verified s1/s2 shared cti".into(),
         );
 
         let extract_digest = |key: &str| -> String {
@@ -587,36 +613,54 @@ fn verify_triad_file(triad_path: &Path, strict: bool) -> (usize, Vec<String>) {
         let x_tbs_hex = extract_digest("x-supersedes-tbs");
         let x_reg_hex = extract_digest("x-supersedes-as-registered");
         check(
-            x_tbs_hex == doc.s3_references.x_supersedes_tbs_sha256_hex
+            !x_tbs_hex.is_empty()
+                && x_tbs_hex == doc.s3_references.x_supersedes_tbs_sha256_hex
                 && x_tbs_hex == tbs_hexes["s1"],
             "s3 x-supersedes-tbs matches s1 ToBeSigned SHA-256".into(),
         );
         check(
-            x_reg_hex == doc.s3_references.x_supersedes_as_registered_sha256_hex
+            !x_reg_hex.is_empty()
+                && x_reg_hex == doc.s3_references.x_supersedes_as_registered_sha256_hex
                 && x_reg_hex == as_reg_hexes["s1"],
             "s3 x-supersedes-as-registered matches s1 as-registered SHA-256".into(),
         );
 
-        for (pool_name, members) in &doc.pools {
+        let expected_pools: [(&str, [&str; 3]); 2] = [
+            ("A_registered", ["s1", "s2", "s3"]),
+            ("B_after_receipt", ["s1_transparent", "s2", "s3"]),
+        ];
+        let pools_exact = doc.pools.len() == expected_pools.len()
+            && expected_pools.iter().all(|(pname, members)| {
+                doc.pools
+                    .get(*pname)
+                    .map(|m| m.len() == members.len() && m.iter().zip(members.iter()).all(|(a, b)| a == b))
+                    .unwrap_or(false)
+            });
+        check(
+            pools_exact,
+            "pools defines exact documented A_registered and B_after_receipt memberships".into(),
+        );
+
+        for (pool_name, members) in expected_pools {
             let sel_cti: Vec<String> = members
                 .iter()
-                .filter(|m| ctis.get(*m).map(|c| *c == sup_cti).unwrap_or(false))
-                .cloned()
+                .filter(|m| ctis.get(**m).map(|c| *c == sup_cti).unwrap_or(false))
+                .map(|m| (*m).to_string())
                 .collect();
             let sel_tbs: Vec<String> = members
                 .iter()
-                .filter(|m| tbs_hexes.get(*m).map(|h| *h == x_tbs_hex).unwrap_or(false))
-                .cloned()
+                .filter(|m| tbs_hexes.get(**m).map(|h| *h == x_tbs_hex).unwrap_or(false))
+                .map(|m| (*m).to_string())
                 .collect();
             let sel_reg: Vec<String> = members
                 .iter()
-                .filter(|m| as_reg_hexes.get(*m).map(|h| *h == x_reg_hex).unwrap_or(false))
-                .cloned()
+                .filter(|m| as_reg_hexes.get(**m).map(|h| *h == x_reg_hex).unwrap_or(false))
+                .map(|m| (*m).to_string())
                 .collect();
             let sel_env: Vec<String> = members
                 .iter()
-                .filter(|m| whole_hexes.get(*m).map(|h| *h == x_reg_hex).unwrap_or(false))
-                .cloned()
+                .filter(|m| whole_hexes.get(**m).map(|h| *h == x_reg_hex).unwrap_or(false))
+                .map(|m| (*m).to_string())
                 .collect();
             check(
                 doc.expected_selection.get("cti").and_then(|p| p.get(pool_name)) == Some(&sel_cti),
@@ -741,24 +785,67 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_tmp_path(tag: &str) -> std::path::PathBuf {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "rust_triad_{tag}_{}_{}.json",
+            std::process::id(),
+            seq
+        ))
+    }
+
     #[test]
     fn verify_triad_strict_passes_and_rejects_tamper() {
         let triad_path = Path::new("../vectors/open_issue_9_cti_collision/cti_collision_triad.json");
         let (failed, _) = verify_triad_file(triad_path, true);
         assert_eq!(failed, 0, "expected strict triad verification to pass");
 
-        let mut val: serde_json::Value =
+        let base_val: serde_json::Value =
             serde_json::from_slice(&fs::read(triad_path).expect("read triad")).expect("json");
+
+        // 1. Tampered s1 signature rejected
+        let mut val = base_val.clone();
         let s1_hex = val["statements_hex"]["s1"].as_str().expect("s1 hex");
         let mut s1_bytes = hex::decode(s1_hex).expect("decode");
         let last = s1_bytes.len() - 1;
         s1_bytes[last] ^= 0x01;
         val["statements_hex"]["s1"] = serde_json::Value::String(hex::encode(s1_bytes));
-
-        let tmp = std::env::temp_dir().join("rust_triad_tamper_test.json");
+        let tmp = unique_tmp_path("tamper_sig");
         fs::write(&tmp, serde_json::to_vec(&val).expect("ser")).expect("write tmp");
         let (tamper_failed, _) = verify_triad_file(&tmp, true);
         let _ = fs::remove_file(&tmp);
         assert!(tamper_failed > 0, "expected tampered triad to fail");
+
+        // 2. Empty pools {} rejected (no vacuous pass)
+        let mut val_pools = base_val.clone();
+        val_pools["pools"] = serde_json::json!({});
+        let tmp_p = unique_tmp_path("empty_pools");
+        fs::write(&tmp_p, serde_json::to_vec(&val_pools).expect("ser")).expect("write tmp");
+        let (pools_failed, _) = verify_triad_file(&tmp_p, true);
+        let _ = fs::remove_file(&tmp_p);
+        assert!(pools_failed > 0, "expected empty pools to fail");
+
+        // 3. Extra 5th statement rejected
+        let mut val_extra = base_val.clone();
+        val_extra["statements_hex"]["s5_extra"] = base_val["statements_hex"]["s1"].clone();
+        let tmp_e = unique_tmp_path("extra_stmt");
+        fs::write(&tmp_e, serde_json::to_vec(&val_extra).expect("ser")).expect("write tmp");
+        let (extra_failed, _) = verify_triad_file(&tmp_e, true);
+        let _ = fs::remove_file(&tmp_e);
+        assert!(extra_failed > 0, "expected extra 5th statement to fail");
+
+        // 4. Non-map s3 payload returns failure cleanly (zero panic)
+        let mut val_arr = base_val.clone();
+        // Tag 18 COSE_Sign1 with array payload [1,2] (0x820102)
+        val_arr["statements_hex"]["s3"] = serde_json::Value::String("d28443a10127a04382010240".into());
+        let tmp_a = unique_tmp_path("nonmap_s3");
+        fs::write(&tmp_a, serde_json::to_vec(&val_arr).expect("ser")).expect("write tmp");
+        let (arr_failed, _) = verify_triad_file(&tmp_a, true);
+        let _ = fs::remove_file(&tmp_a);
+        assert!(arr_failed > 0, "expected non-map s3 payload to fail without panicking");
     }
 }

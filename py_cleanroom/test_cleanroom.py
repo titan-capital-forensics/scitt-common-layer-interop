@@ -96,7 +96,41 @@ def main() -> int:
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    print("ALL 24 PY_CLEANROOM RFC 8949 §4.2 & TRIAD TESTS PASSED")
+    # 10. Negative regressions for CodeRabbit Major/Minor hardening
+    def _expect_triad_fails(payload_obj: object, label: str) -> None:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf2:
+            json.dump(payload_obj, tf2)
+            p2 = Path(tf2.name)
+        try:
+            if vc.cmd_verify_triad(p2, as_json=False, strict=True) == 0:
+                raise AssertionError(f"Expected verify-triad to reject {label}")
+        finally:
+            p2.unlink(missing_ok=True)
+
+    base_triad = json.loads(triad_path.read_text(encoding="utf-8"))
+    # Non-object JSON root [] must fail (not vacuous ok=true!)
+    _expect_triad_fails([], "non-object JSON root []")
+    # Missing file must return rc=1 cleanly instead of raising OSError
+    if vc.cmd_verify_triad(Path("/nonexistent/triad_missing.json"), as_json=False, strict=True) == 0:
+        raise AssertionError("Expected verify-triad to return failure on missing file")
+    # Empty pools {} must fail (no skipped pool checks)
+    d_pools = json.loads(json.dumps(base_triad))
+    d_pools["pools"] = {}
+    _expect_triad_fails(d_pools, "empty pools {}")
+    # Omitted B_after_receipt pool must fail
+    d_b = json.loads(json.dumps(base_triad))
+    del d_b["pools"]["B_after_receipt"]
+    _expect_triad_fails(d_b, "omitted B_after_receipt pool")
+    # Null test_only_key / statements_hex must fail cleanly without TypeError
+    d_null = json.loads(json.dumps(base_triad))
+    d_null["test_only_key"] = None
+    _expect_triad_fails(d_null, "null test_only_key")
+    # s3_cti_hex colliding with shared_cti_hex must fail
+    d_same_cti = json.loads(json.dumps(base_triad))
+    d_same_cti["s3_cti_hex"] = d_same_cti["shared_cti_hex"]
+    _expect_triad_fails(d_same_cti, "s3_cti_hex == shared_cti_hex")
+
+    print("ALL 30 PY_CLEANROOM RFC 8949 §4.2 & TRIAD TESTS PASSED")
     return 0
 
 

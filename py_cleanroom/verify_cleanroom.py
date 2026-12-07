@@ -678,46 +678,76 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
         lines.append(("OK   " if ok else "FAIL ") + text)
         failed += not ok
 
-    raw_json = triad_path.read_bytes()
-    triad_sha256 = hashlib.sha256(raw_json).hexdigest()
+    triad_sha256 = ""
+    doc: Any = None
     try:
-        doc = json.loads(raw_json.decode("utf-8"), object_pairs_hook=no_duplicate_members)
-    except (UnicodeDecodeError, json.JSONDecodeError, Malformed) as exc:
-        check(False, f"triad JSON invalid: {exc}")
-        doc = None
+        raw_json = triad_path.read_bytes()
+    except OSError as exc:
+        check(False, f"triad file unreadable: {exc}")
+        raw_json = None
+
+    if raw_json is not None:
+        triad_sha256 = hashlib.sha256(raw_json).hexdigest()
+        try:
+            doc = json.loads(raw_json.decode("utf-8"), object_pairs_hook=no_duplicate_members)
+        except (UnicodeDecodeError, json.JSONDecodeError, Malformed) as exc:
+            check(False, f"triad JSON invalid: {exc}")
+            doc = None
+        else:
+            if not isinstance(doc, dict):
+                check(False, "triad JSON root must be an object")
+                doc = None
 
     statements_out: dict[str, dict[str, str]] = {}
     if isinstance(doc, dict):
-        key_info = doc.get("test_only_key", {})
-        seed_label = key_info.get("seed_label_ascii", "")
-        seed_hex = key_info.get("seed_hex", "")
-        pub_raw_hex = key_info.get("public_key_raw_hex", "")
-        pub_pem = key_info.get("public_key_pem", "")
-        expected_seed_hex = hashlib.sha256(seed_label.encode("ascii")).hexdigest()
-        check(seed_hex == expected_seed_hex, "seed_hex matches SHA-256 of seed_label_ascii")
+        key_info = doc.get("test_only_key")
+        if not isinstance(key_info, dict):
+            check(False, "test_only_key must be a JSON object")
+            key_info = {}
+        seed_label = key_info.get("seed_label_ascii")
+        seed_hex = key_info.get("seed_hex")
+        pub_raw_hex = key_info.get("public_key_raw_hex")
+        pub_pem = key_info.get("public_key_pem")
+        key_fields_ok = all(isinstance(v, str) for v in (seed_label, seed_hex, pub_raw_hex, pub_pem))
+        check(key_fields_ok, "test_only_key fields are strings")
 
         vk: Ed25519PublicKey | None = None
-        try:
-            sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
-            derived_pub = sk.public_key()
-            derived_raw = derived_pub.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
-            check(derived_raw == pub_raw_hex, "public_key_raw_hex derived from seed")
-            loaded_pem = load_pem_public_key(pub_pem.encode("ascii"))
-            if isinstance(loaded_pem, Ed25519PublicKey):
-                pem_raw = loaded_pem.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
-                check(pem_raw == pub_raw_hex, "public_key_pem matches public_key_raw_hex")
-                vk = loaded_pem
-            else:
-                check(False, "public_key_pem is not Ed25519")
-        except Exception as exc:  # noqa: BLE001
-            check(False, f"test_only_key parse/derivation failed: {exc}")
+        if (
+            isinstance(seed_label, str)
+            and isinstance(seed_hex, str)
+            and isinstance(pub_raw_hex, str)
+            and isinstance(pub_pem, str)
+        ):
+            try:
+                expected_seed_hex = hashlib.sha256(seed_label.encode("ascii")).hexdigest()
+                check(seed_hex == expected_seed_hex, "seed_hex matches SHA-256 of seed_label_ascii")
+                sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
+                derived_pub = sk.public_key()
+                derived_raw = derived_pub.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+                check(derived_raw == pub_raw_hex, "public_key_raw_hex derived from seed")
+                loaded_pem = load_pem_public_key(pub_pem.encode("ascii"))
+                if isinstance(loaded_pem, Ed25519PublicKey):
+                    pem_raw = loaded_pem.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+                    check(pem_raw == pub_raw_hex, "public_key_pem matches public_key_raw_hex")
+                    vk = loaded_pem
+                else:
+                    check(False, "public_key_pem is not Ed25519")
+            except Exception as exc:  # noqa: BLE001
+                check(False, f"test_only_key parse/derivation failed: {exc}")
 
-        shared_cti_hex = doc.get("shared_cti_hex", "")
-        s3_cti_hex = doc.get("s3_cti_hex", "")
-        receipt_ascii = doc.get("receipt_placeholder_ascii", "")
-        stmts_hex = doc.get("statements_hex", {})
+        shared_cti_hex = doc.get("shared_cti_hex")
+        s3_cti_hex = doc.get("s3_cti_hex")
+        receipt_ascii = doc.get("receipt_placeholder_ascii")
+        top_str_ok = all(isinstance(v, str) and bool(v) for v in (shared_cti_hex, s3_cti_hex, receipt_ascii))
+        check(top_str_ok, "shared_cti_hex, s3_cti_hex, and receipt_placeholder_ascii are non-empty strings")
+        if isinstance(shared_cti_hex, str) and isinstance(s3_cti_hex, str):
+            check(s3_cti_hex != shared_cti_hex, "s3 cti differs from shared cti")
+        stmts_hex = doc.get("statements_hex")
         expected_order = ["s1", "s2", "s3", "s1_transparent"]
-        check(set(stmts_hex.keys()) == set(expected_order), "statements_hex has s1, s2, s3, s1_transparent")
+        stmts_ok = isinstance(stmts_hex, dict) and set(stmts_hex.keys()) == set(expected_order)
+        check(stmts_ok, "statements_hex has s1, s2, s3, s1_transparent")
+        if not isinstance(stmts_hex, dict):
+            stmts_hex = {}
 
         parsed: dict[str, ParsedSign1] = {}
         payload_maps: dict[str, dict[Any, Any]] = {}
@@ -728,7 +758,10 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
         sub_count = 0
 
         for name in expected_order:
-            hx = stmts_hex.get(name, "")
+            hx = stmts_hex.get(name)
+            if not isinstance(hx, str):
+                check(False, f"{name} hex entry must be a string")
+                continue
             try:
                 raw = bytes.fromhex(hx)
                 s = open_sign1(raw, strict=strict)
@@ -760,7 +793,7 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
                     if has_cti and isinstance(cti, bytes):
                         ctis[name] = cti
                         exp_cti = s3_cti_hex if name == "s3" else shared_cti_hex
-                        check(cti.hex() == exp_cti, f"{name} cti matches expected hex")
+                        check(isinstance(exp_cti, str) and cti.hex() == exp_cti, f"{name} cti matches expected hex")
                     else:
                         check(False, f"{name} missing byte-string cti (7)")
 
@@ -787,6 +820,11 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
 
         check(iss_count == 4 and len(iss_vals) == 1, "all 4 statements share identical iss")
         check(sub_count == 4 and len(sub_vals) == 1, "all 4 statements share identical sub")
+        if "s1" in ctis and "s2" in ctis and "s3" in ctis:
+            check(
+                ctis["s1"] == ctis["s2"] and ctis["s3"] != ctis["s1"],
+                "s1 and s2 share verified cti while s3 cti is distinct",
+            )
 
         if set(parsed.keys()) == set(expected_order) and set(statements_out.keys()) == set(expected_order):
             s1, s2, s3, s1t = parsed["s1"], parsed["s2"], parsed["s3"], parsed["s1_transparent"]
@@ -798,8 +836,9 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
                 "s1_transparent preserves s1 protected, payload, and signature",
             )
             has_rcpt, rcpt_val = _get_int_key(s1t.unprotected, 394)
+            rcpt_bytes = receipt_ascii.encode("ascii") if isinstance(receipt_ascii, str) and receipt_ascii.isascii() else None
             check(
-                len(s1t.unprotected) == 1 and has_rcpt and rcpt_val == [receipt_ascii.encode("ascii")],
+                rcpt_bytes is not None and len(s1t.unprotected) == 1 and has_rcpt and rcpt_val == [rcpt_bytes],
                 "s1_transparent unprotected header holds placeholder receipt under label 394 only",
             )
             check(
@@ -815,48 +854,80 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
                 "ToBeSigned digest survives receipt attachment",
             )
 
-            s3_pl = payload_maps.get("s3", {})
-            s3_refs = doc.get("s3_references", {})
-            has_sup, sup_cti = _get_int_key(s3_pl, 12)
-            x_tbs = s3_pl.get("x-supersedes-tbs")
-            x_reg = s3_pl.get("x-supersedes-as-registered")
-            check(has_sup and isinstance(sup_cti, bytes) and sup_cti.hex() == s3_refs.get("supersedes_cti_hex"), "s3 supersedes-cti (12) matches s3_references")
+            s3_pl = payload_maps.get("s3")
+            s3_refs = doc.get("s3_references")
+            if not isinstance(s3_refs, dict):
+                check(False, "s3_references must be a JSON object")
+                s3_refs = {}
+            if not isinstance(s3_pl, dict):
+                check(False, "s3 payload map unavailable for reference checks")
+            else:
+                has_sup, sup_cti = _get_int_key(s3_pl, 12)
+                x_tbs = s3_pl.get("x-supersedes-tbs")
+                x_reg = s3_pl.get("x-supersedes-as-registered")
+                check(
+                    has_sup
+                    and isinstance(sup_cti, bytes)
+                    and sup_cti.hex() == s3_refs.get("supersedes_cti_hex")
+                    and ctis.get("s1") == sup_cti
+                    and ctis.get("s2") == sup_cti,
+                    "s3 supersedes-cti (12) matches s3_references and verified s1/s2 shared cti",
+                )
 
-            def _extract_digest_ref(obj: Any) -> str:
-                if not isinstance(obj, dict):
+                def _extract_digest_ref(obj: Any) -> str:
+                    if not isinstance(obj, dict):
+                        return ""
+                    has_a, a_val = _get_int_key(obj, 1)
+                    has_d, d_val = _get_int_key(obj, 2)
+                    if has_a and type(a_val) is int and a_val == -16 and has_d and isinstance(d_val, bytes):
+                        return d_val.hex()
                     return ""
-                has_a, a_val = _get_int_key(obj, 1)
-                has_d, d_val = _get_int_key(obj, 2)
-                if has_a and type(a_val) is int and a_val == -16 and has_d and isinstance(d_val, bytes):
-                    return d_val.hex()
-                return ""
 
-            x_tbs_hex = _extract_digest_ref(x_tbs)
-            x_reg_hex = _extract_digest_ref(x_reg)
-            check(
-                bool(x_tbs_hex)
-                and x_tbs_hex == s3_refs.get("x_supersedes_tbs_sha256_hex")
-                and x_tbs_hex == statements_out["s1"]["sha256_tbs"],
-                "s3 x-supersedes-tbs matches s1 ToBeSigned SHA-256",
-            )
-            check(
-                bool(x_reg_hex)
-                and x_reg_hex == s3_refs.get("x_supersedes_as_registered_sha256_hex")
-                and x_reg_hex == statements_out["s1"]["sha256_raw_splice_0xa0"],
-                "s3 x-supersedes-as-registered matches s1 as-registered SHA-256",
-            )
+                x_tbs_hex = _extract_digest_ref(x_tbs)
+                x_reg_hex = _extract_digest_ref(x_reg)
+                check(
+                    bool(x_tbs_hex)
+                    and x_tbs_hex == s3_refs.get("x_supersedes_tbs_sha256_hex")
+                    and x_tbs_hex == statements_out["s1"]["sha256_tbs"],
+                    "s3 x-supersedes-tbs matches s1 ToBeSigned SHA-256",
+                )
+                check(
+                    bool(x_reg_hex)
+                    and x_reg_hex == s3_refs.get("x_supersedes_as_registered_sha256_hex")
+                    and x_reg_hex == statements_out["s1"]["sha256_raw_splice_0xa0"],
+                    "s3 x-supersedes-as-registered matches s1 as-registered SHA-256",
+                )
 
-            pools = doc.get("pools", {})
-            exp_sel = doc.get("expected_selection", {})
-            for pool_name, members in pools.items():
-                sel_cti = [m for m in members if has_sup and ctis.get(m) == sup_cti]
-                sel_tbs = [m for m in members if statements_out.get(m, {}).get("sha256_tbs") == x_tbs_hex]
-                sel_reg = [m for m in members if statements_out.get(m, {}).get("sha256_raw_splice_0xa0") == x_reg_hex]
-                sel_env = [m for m in members if statements_out.get(m, {}).get("sha256_whole") == x_reg_hex]
-                check(sel_cti == exp_sel.get("cti", {}).get(pool_name), f"pool {pool_name} cti selection matches expected")
-                check(sel_tbs == exp_sel.get("tbs", {}).get(pool_name), f"pool {pool_name} tbs selection matches expected")
-                check(sel_reg == exp_sel.get("as_registered", {}).get(pool_name), f"pool {pool_name} as_registered selection matches expected")
-                check(sel_env == exp_sel.get("envelope_bytes_held", {}).get(pool_name), f"pool {pool_name} envelope_bytes_held selection matches expected")
+                expected_pools = {
+                    "A_registered": ["s1", "s2", "s3"],
+                    "B_after_receipt": ["s1_transparent", "s2", "s3"],
+                }
+                pools = doc.get("pools")
+                exp_sel = doc.get("expected_selection")
+                check(
+                    isinstance(pools, dict) and pools == expected_pools,
+                    "pools defines exact documented A_registered and B_after_receipt memberships",
+                )
+                if not isinstance(exp_sel, dict):
+                    check(False, "expected_selection must be a JSON object")
+                    exp_sel = {}
+                for pool_name, members in expected_pools.items():
+                    sel_cti = [m for m in members if has_sup and ctis.get(m) == sup_cti]
+                    sel_tbs = [m for m in members if statements_out.get(m, {}).get("sha256_tbs") == x_tbs_hex]
+                    sel_reg = [m for m in members if statements_out.get(m, {}).get("sha256_raw_splice_0xa0") == x_reg_hex]
+                    sel_env = [m for m in members if statements_out.get(m, {}).get("sha256_whole") == x_reg_hex]
+                    raw_cti = exp_sel.get("cti")
+                    raw_tbs = exp_sel.get("tbs")
+                    raw_reg = exp_sel.get("as_registered")
+                    raw_env = exp_sel.get("envelope_bytes_held")
+                    exp_cti_map: dict[str, Any] = raw_cti if isinstance(raw_cti, dict) else {}
+                    exp_tbs_map: dict[str, Any] = raw_tbs if isinstance(raw_tbs, dict) else {}
+                    exp_reg_map: dict[str, Any] = raw_reg if isinstance(raw_reg, dict) else {}
+                    exp_env_map: dict[str, Any] = raw_env if isinstance(raw_env, dict) else {}
+                    check(sel_cti == exp_cti_map.get(pool_name), f"pool {pool_name} cti selection matches expected")
+                    check(sel_tbs == exp_tbs_map.get(pool_name), f"pool {pool_name} tbs selection matches expected")
+                    check(sel_reg == exp_reg_map.get(pool_name), f"pool {pool_name} as_registered selection matches expected")
+                    check(sel_env == exp_env_map.get(pool_name), f"pool {pool_name} envelope_bytes_held selection matches expected")
 
     if as_json:
         print(
