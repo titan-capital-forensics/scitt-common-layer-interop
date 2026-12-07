@@ -1,0 +1,127 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "INDETERMINATE"
+      },
+      "given": {
+        "payload_state": "hash_payload_with_preimage_unavailable",
+        "selected_carrier": "protected_header"
+      },
+      "id": "hash_envelope_preimage_unavailable_scoped_match",
+      "statement_hex": "d2845897a501270fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007504142434445464748494a4b4c4d4e4f501901022f19010378186170706c69636174696f6e2f6f637465742d73747265616d3a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba058201c98289005206c66b9e520723933c24fb9d9476783757782bc9b662fead4d3185840af7c1fcbc41a60fa5c23a9773350a742c29d8d9d7e2f95181b4ac254c4931d3de1bd898db9d8e3c9172f2da71bfafb19d57c65330785597aa825cfb4333a7c03"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "DOES_NOT_MATCH",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "INDETERMINATE"
+      },
+      "given": {
+        "payload_state": "attached_opaque",
+        "selected_carrier": "protected_header"
+      },
+      "id": "opaque_attached_payload_scoped_mismatch",
+      "statement_hex": "d2845891a401270378186170706c69636174696f6e2f6f637465742d73747265616d0fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007505152535455565758595a5b5c5d5e5f603a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75da05821ff4fff0bc0f4edad3462c5e64e6bfc7446b0e3f65bad5b6704c8664e1aae4a62495840f08cc5e6c1c1582f239acfa80f64797164f30128b6baa66ed35094e69bb64eb68dfef37f992916f8651b3eb04944c7dc4c419e71989d20c16951e734014e3906"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "INDETERMINATE"
+      },
+      "given": {
+        "payload_state": "detached_signing_input_unavailable",
+        "selected_carrier": "payload"
+      },
+      "id": "selected_payload_unavailable",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007506162636465666768696a6b6c6d6e6f70a0f65840c2244c61d457c6b8b1ec8f85f21b1c057f69b37b7c32c8f18c068b3c7ce62ea8909f3b8083ac1603d88e44599fda5b50635f33ac16f195cea06dd3d190d88f0f"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION"
+      },
+      "given": {
+        "payload_state": "inspected_no_citation",
+        "selected_carrier": "payload"
+      },
+      "id": "selected_payload_inspected_and_citation_absent",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007507172737475767778797a7b7c7d7e7f80a0583ca201781b73656374696f6e2036206361727269657220706c6163656d656e7402781a7061796c6f616420776974686f75742061206369746174696f6e58407e6e7f8705484ce74813280013674feedff1cb7aa3ee427c7bb0861aa98517f4ea597de52c18fca10077395fa096ad344384f78bf8bdb28461c69356ebe95406"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED",
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION"
+      },
+      "given": {
+        "payload_state": "inspected_no_citation",
+        "selected_carrier": "protected_header"
+      },
+      "id": "unprotected_only_matches_bytes_but_is_not_used",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007508182838485868788898a8b8c8d8e8f90a13a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b583ca201781b73656374696f6e2036206361727269657220706c6163656d656e7402781a7061796c6f616420776974686f75742061206369746174696f6e58401c3b96eaa07d99a717d407592eb986fbb36af5f2d0bf5d9cd4c5b9e201d2221eddb1482379fe1add19190c8c83f1b2e4371009f3b681696bb4af53a941056706"
+    },
+    {
+      "expected": {
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT",
+        "whole_statement_carriage": "CONFORMING"
+      },
+      "given": {
+        "payload_state": "inspected_no_citation",
+        "selected_carrier": "protected_header"
+      },
+      "id": "protected_reference_and_inspected_payload_has_no_citation",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007509192939495969798999a9b9c9d9e9fa03a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0583ca201781b73656374696f6e2036206361727269657220706c6163656d656e7402781a7061796c6f616420776974686f75742061206369746174696f6e5840b8d8197289d9026544b9cdfb466c4d9ce5159de365d6a68d674adc0f3d9d910217da892812ddb3a2b911cddd779088142b384f550192603831e21b8c9219770e"
+    }
+  ],
+  "cited_artifact_sha256_hex": "5f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b",
+  "cited_artifact_utf8": "SCITT reference example A",
+  "description": "Signed carrier-placement vectors for the remaining six cases of the Section 6 follow-up fixture for draft-mih-scitt-common-layer-00. Same test-only key and same artifact as carrier_placement_pair.json.",
+  "fixture": {
+    "list_message": "https://mailarchive.ietf.org/arch/msg/scitt/xEam8Ya4MNWOxA5oEhFOcBD3MQA/",
+    "name": "SCITT_Common_Layer_Section6_Followup.json",
+    "note": "The case ids and the expected fields are those of this fixture. The fixture itself is not part of this directory.",
+    "sha256_hex": "7b97a674a70e3979e6917b64cd24df1f6eb993aff41fc09afe021d4bd4001b41"
+  },
+  "generator_disclosure": {
+    "detached_payload_hex": "a201781b73656374696f6e2036206361727269657220706c6163656d656e7466782d7265667381a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b",
+    "detached_payload_sha256_hex": "0a946380f4a1b078e34471288e04c865c4476425fe03ffc851145cabdaae377a",
+    "hash_envelope_preimage_hex": "73636974742d636f6d6d6f6e2d6c617965722d696e7465726f702f73656374696f6e5f365f636172726965725f706c6163656d656e74206861736820656e76656c6f706520707265696d616765207631",
+    "hash_envelope_preimage_sha256_hex": "1c98289005206c66b9e520723933c24fb9d9476783757782bc9b662fead4d318",
+    "note": "The detached bytes signed in selected_payload_unavailable, and the preimage whose digest is the payload of the hash envelope case. A verifier of those cases does not hold them. They are disclosed so a reviewer can confirm that the vectors are genuine."
+  },
+  "other_artifact_sha256_hex": "30d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d",
+  "other_artifact_utf8": "SCITT reference example B",
+  "profile_for_these_cases": {
+    "citation_header_label": -70003,
+    "citation_header_label_note": "Private-use label. It stands in for cpb-refs, which has no assigned label.",
+    "exclusive_carriage": true,
+    "inspectable_content_type": "application/cbor",
+    "payload_citation_key": "x-refs",
+    "payload_citation_note": "Convention of these vectors only: a payload is inspected when the content type is application/cbor and the payload is a CBOR map, and a citation in it would sit under this key. No draft defines the key.",
+    "selected_carrier_note": "The selected carrier differs between cases and is given with each case."
+  },
+  "test_only_key": {
+    "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAT6LCebpeVdxMH8naABMXr3cEGvVuIGGZDzTvNEys/gg=\n-----END PUBLIC KEY-----\n",
+    "public_key_raw_hex": "4fa2c279ba5e55dc4c1fc9da001317af77041af56e2061990f34ef344cacfe08",
+    "seed_hex": "568d8a91f68c1089c2bde520d8fed1b40db8659df165890b9c4c9e5f121c59bd",
+    "seed_label_ascii": "scitt-common-layer-interop/section_6_carrier_placement test-only Ed25519 seed v1"
+  }
+}
