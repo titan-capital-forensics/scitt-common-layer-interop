@@ -14,6 +14,7 @@ python3 -m venv .venv
 .venv/bin/python py_cleanroom/verify_cleanroom.py verify upstream_b7n0de
 .venv/bin/python py_cleanroom/verify_cleanroom.py verify-triad vectors/open_issue_9_cti_collision/cti_collision_triad.json
 .venv/bin/python py_cleanroom/verify_cleanroom.py verify-placement vectors/section_6_carrier_placement/carrier_placement_pair.json
+.venv/bin/python py_cleanroom/verify_cleanroom.py verify-placement vectors/section_6_carrier_placement/carrier_placement_remaining.json
 .venv/bin/python py_cleanroom/test_cleanroom.py
 
 # 3. Build and run safe Rust clean-room verifier (#![forbid(unsafe_code)], zero external CBOR crate)
@@ -22,11 +23,13 @@ cargo test --release
 cargo run --release -- verify ../upstream_b7n0de
 cargo run --release -- verify-triad ../vectors/open_issue_9_cti_collision/cti_collision_triad.json
 cargo run --release -- verify-placement ../vectors/section_6_carrier_placement/carrier_placement_pair.json
+cargo run --release -- verify-placement ../vectors/section_6_carrier_placement/carrier_placement_remaining.json
 cd ..
 
 # 4. Run standalone checkers (Tiago Pinto stdlib-only verifiers)
 python3 -I vectors/open_issue_9_cti_collision/check_triad.py vectors/open_issue_9_cti_collision/cti_collision_triad.json
 python3 -I vectors/section_6_carrier_placement/check_placement.py vectors/section_6_carrier_placement/carrier_placement_pair.json
+python3 -I vectors/section_6_carrier_placement/check_remaining.py vectors/section_6_carrier_placement/carrier_placement_remaining.json
 
 # 5. Run reproducible experiments, dual-mode 10K differential fuzz, and Z3 proofs
 .venv/bin/python experiments/run_experiments.py
@@ -34,7 +37,7 @@ python3 -I vectors/section_6_carrier_placement/check_placement.py vectors/sectio
 .venv/bin/python experiments/z3_invariants.py
 ```
 
-> **Provisional Private-Use Label Notice (`Section 6`):** `vectors/section_6_carrier_placement/carrier_placement_pair.json` uses COSE private-use header label `-70003` (`<= -65537` per RFC 9052) strictly as a non-normative stand-in for `cpb-refs` until IANA assigns a permanent label. Both `py_cleanroom` and `rust_verifier` read the placeholder label dynamically from `profile_for_these_cases.citation_header_label` (never hardcoded) and require it to remain in the private-use range.
+> **Provisional Private-Use Label Notice (`Section 6`):** Both `vectors/section_6_carrier_placement/carrier_placement_pair.json` and `vectors/section_6_carrier_placement/carrier_placement_remaining.json` use COSE private-use header label `-70003` (`<= -65537` per RFC 9052) strictly as a non-normative stand-in for `cpb-refs` until IANA assigns a permanent label. Both `py_cleanroom` and `rust_verifier` read the placeholder label dynamically from `profile_for_these_cases.citation_header_label` (never hardcoded) and require it to remain in the private-use range.
 
 ## Measured Results Summary
 
@@ -46,7 +49,8 @@ python3 -I vectors/section_6_carrier_placement/check_placement.py vectors/sectio
 | `ES256` `(r, n - s)` malleability & re-signing | Accepted by default in both OpenSSL (`cryptography 51.0.1`) and Rust `p256 0.13.2`; `ToBeSigned` unchanged while `0xa0` changes |
 | Detached embargoed `TMIF §3.2` (`payload = nil`) | `ToBeSigned` uncomputable without detached bytes; `0xa0` matches across `Receipt` (`394`) attachment |
 | `vectors/open_issue_9_cti_collision/` triad (`b6ed3e6b09aa`) | **3 independent verifiers pass 100% (`strict` RFC 8949 §4.2.1):** Tiago stdlib (`35/35`), TITAN Python cleanroom (`verify-triad`, `70/70`), and TITAN Rust `#![forbid(unsafe_code)]` (`verify-triad`, `56/56`); `vectors/open_issue_8_9_vectors.json` (`b39f802`) untouched (`e2ea74154bd1`) |
-| `vectors/section_6_carrier_placement/` pair (`687487aa3c01`) | **3 independent verifiers pass 100% (`strict` RFC 8949 §4.2.1):** Tiago stdlib (`45/45`), TITAN Python cleanroom (`verify-placement`, `49/49` + `37/37` unit/negative tests), and TITAN Rust `#![forbid(unsafe_code)]` `verify_strict()` (`verify-placement`, `48/48` + `13/13` unit tests) |
+| `vectors/section_6_carrier_placement/` pair (`687487aa3c01`) | **3 independent verifiers pass 100% (`strict` RFC 8949 §4.2.1):** Tiago stdlib (`45/45`), TITAN Python cleanroom (`verify-placement`, `52/52`), and TITAN Rust `#![forbid(unsafe_code)]` `verify_strict()` (`verify-placement`, `51/51`) |
+| `vectors/section_6_carrier_placement/` remaining six (`080f00fa9677`) | **3 independent verifiers pass 100% (`strict` RFC 8949 §4.2.1):** Tiago stdlib (`96/96`), TITAN Python cleanroom (`verify-placement`, `129/129` + `57/57` unit & damaged-vector refusal tests), and TITAN Rust `#![forbid(unsafe_code)]` `verify_strict()` (`verify-placement`, `128/128` + `14/14` unit & damaged-vector refusal tests) |
 | Formal Z3 SMT invariants (`I1`–`I7`) | `7/7` proved (`all_proved: true`) |
 
 ## License, Attribution & Contact

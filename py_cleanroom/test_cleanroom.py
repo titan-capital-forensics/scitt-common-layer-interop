@@ -66,7 +66,7 @@ def main() -> int:
     s_nil = vc.open_sign1(bytes.fromhex("d28443a10127a0f640"), strict=True)
     if s_nil.payload is not None:
         raise AssertionError("Expected None payload for nil")
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603
         [sys.executable, str(Path(__file__).resolve().parent / "verify_cleanroom.py"), "inspect-batch"],
         input="d28443a10127a0f640\n",
         text=True,
@@ -173,7 +173,144 @@ def main() -> int:
     d_sur["cited_artifact_utf8"] = "\ud800"
     _expect_placement_fails(d_sur, "lone surrogate in cited_artifact_utf8")
 
-    print("ALL 37 PY_CLEANROOM RFC 8949 §4.2, TRIAD & SECTION 6 PLACEMENT TESTS PASSED")
+    # 12. Section 6 remaining six cases strict verification + damaged-vector refusal tests
+    remaining_path = (
+        Path(__file__).resolve().parent.parent
+        / "vectors"
+        / "section_6_carrier_placement"
+        / "carrier_placement_remaining.json"
+    )
+    if vc.cmd_verify_placement(remaining_path, as_json=False, strict=True) != 0:
+        raise AssertionError("Expected verify-placement to pass on carrier_placement_remaining.json")
+
+    base_rem = json.loads(remaining_path.read_text(encoding="utf-8"))
+    art_dig = bytes.fromhex(base_rem["cited_artifact_sha256_hex"])
+
+    # C1 tampered signature rejected
+    r_c1_sig = json.loads(json.dumps(base_rem))
+    c1_b = bytearray.fromhex(r_c1_sig["cases"][0]["statement_hex"])
+    c1_b[-1] ^= 0x01
+    r_c1_sig["cases"][0]["statement_hex"] = c1_b.hex()
+    _expect_placement_fails(r_c1_sig, "remaining C1 tampered signature")
+
+    # C1 tampered hash_envelope_preimage_hex rejected
+    r_c1_pre = json.loads(json.dumps(base_rem))
+    bad_pre = b"tampered preimage bytes"
+    r_c1_pre["generator_disclosure"]["hash_envelope_preimage_hex"] = bad_pre.hex()
+    r_c1_pre["generator_disclosure"]["hash_envelope_preimage_sha256_hex"] = vc.sha256_hex(bad_pre)
+    _expect_placement_fails(r_c1_pre, "remaining C1 mismatched hash envelope preimage")
+
+    # C1 misclassified given.payload_state rejected
+    r_c1_st = json.loads(json.dumps(base_rem))
+    r_c1_st["cases"][0]["given"]["payload_state"] = "attached_opaque"
+    _expect_placement_fails(r_c1_st, "remaining C1 misclassified payload_state")
+
+    # C2 falsified expected match (MATCHES instead of DOES_NOT_MATCH) rejected
+    r_c2_exp = json.loads(json.dumps(base_rem))
+    r_c2_exp["cases"][1]["expected"]["authenticated_selected_citation_match"] = "MATCHES"
+    _expect_placement_fails(r_c2_exp, "remaining C2 falsified expected match")
+
+    # C3 tampered detached payload disclosure (valid sha256 updated, wrong signed bytes) rejected
+    r_c3_det = json.loads(json.dumps(base_rem))
+    bad_det = b"\xa1\x01\x02"
+    r_c3_det["generator_disclosure"]["detached_payload_hex"] = bad_det.hex()
+    r_c3_det["generator_disclosure"]["detached_payload_sha256_hex"] = vc.sha256_hex(bad_det)
+    _expect_placement_fails(r_c3_det, "remaining C3 wrong disclosed detached bytes")
+
+    # C4 falsified carriage (INDETERMINATE instead of NONCONFORMING_MISSING_REQUIRED_CITATION) rejected
+    r_c4_exp = json.loads(json.dumps(base_rem))
+    r_c4_exp["cases"][3]["expected"]["whole_statement_carriage"] = "INDETERMINATE"
+    _expect_placement_fails(r_c4_exp, "remaining C4 falsified whole_statement_carriage")
+
+    # C5 falsified expected match (attempting to authenticate unprotected citation) rejected
+    r_c5_exp = json.loads(json.dumps(base_rem))
+    r_c5_exp["cases"][4]["expected"]["authenticated_selected_citation_match"] = "MATCHES"
+    _expect_placement_fails(r_c5_exp, "remaining C5 falsified authenticated match on unprotected citation")
+
+    # C5 tampered unprotected citation digest (Ed25519 still verifies, digest check catches it)
+    r_c5_unprot = json.loads(json.dumps(base_rem))
+    c5_b = bytearray.fromhex(r_c5_unprot["cases"][4]["statement_hex"])
+    pos5 = c5_b.index(art_dig)
+    c5_b[pos5] ^= 0x01
+    r_c5_unprot["cases"][4]["statement_hex"] = c5_b.hex()
+    _expect_placement_fails(r_c5_unprot, "remaining C5 tampered unprotected citation digest")
+
+    # C6 tampered protected citation digest (1-bit flip breaks Ed25519)
+    r_c6_prot = json.loads(json.dumps(base_rem))
+    c6_b = bytearray.fromhex(r_c6_prot["cases"][5]["statement_hex"])
+    pos6 = c6_b.index(art_dig)
+    c6_b[pos6] ^= 0x01
+    r_c6_prot["cases"][5]["statement_hex"] = c6_b.hex()
+    _expect_placement_fails(r_c6_prot, "remaining C6 tampered protected citation digest")
+
+    # C6 falsified carriage (INDETERMINATE instead of CONFORMING) rejected
+    r_c6_exp = json.loads(json.dumps(base_rem))
+    r_c6_exp["cases"][5]["expected"]["whole_statement_carriage"] = "INDETERMINATE"
+    _expect_placement_fails(r_c6_exp, "remaining C6 falsified CONFORMING carriage")
+
+    # Remaining structural & profile damage checks
+    r_lbl = json.loads(json.dumps(base_rem))
+    r_lbl["profile_for_these_cases"]["citation_header_label"] = -100
+    _expect_placement_fails(r_lbl, "remaining non-private-use header label (-100)")
+
+    r_other = json.loads(json.dumps(base_rem))
+    r_other["other_artifact_utf8"] = base_rem["cited_artifact_utf8"]
+    r_other["other_artifact_sha256_hex"] = base_rem["cited_artifact_sha256_hex"]
+    _expect_placement_fails(r_other, "remaining colliding other_artifact == cited_artifact")
+
+    r_missing = json.loads(json.dumps(base_rem))
+    r_missing["cases"].pop()
+    _expect_placement_fails(r_missing, "remaining missing 6th case")
+
+    r_trunc = json.loads(json.dumps(base_rem))
+    r_trunc["cases"][3]["statement_hex"] = "d28443"
+    _expect_placement_fails(r_trunc, "remaining truncated CBOR in C4")
+
+    r_sur_other = json.loads(json.dumps(base_rem))
+    r_sur_other["other_artifact_utf8"] = "\ud800"
+    _expect_placement_fails(r_sur_other, "remaining lone surrogate in other_artifact_utf8")
+
+    # 13. Independent damaged-vector refusal check against standalone check_remaining.py
+    check_rem_script = (
+        Path(__file__).resolve().parent.parent
+        / "vectors"
+        / "section_6_carrier_placement"
+        / "check_remaining.py"
+    )
+    proc_valid = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(check_rem_script), str(remaining_path)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc_valid.returncode != 0 or "96 of 96 checks pass" not in proc_valid.stdout or proc_valid.stderr:
+        raise AssertionError(
+            f"Expected check_remaining.py baseline pass, got rc={proc_valid.returncode}, stderr={proc_valid.stderr!r}"
+        )
+    for label, damaged_obj in (
+        ("C1 tampered signature", r_c1_sig),
+        ("C4 truncated CBOR", r_trunc),
+        ("C5 falsified unprotected match", r_c5_exp),
+    ):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf4:
+            json.dump(damaged_obj, tf4)
+            p4 = Path(tf4.name)
+        try:
+            proc_rem = subprocess.run(  # noqa: S603
+                [sys.executable, "-I", str(check_rem_script), str(p4)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if proc_rem.returncode != 1 or "FAIL  " not in proc_rem.stdout or proc_rem.stderr:
+                raise AssertionError(
+                    f"Expected check_remaining.py clean refusal (rc=1, FAIL diagnostic, empty stderr) "
+                    f"for damaged vector {label}, got rc={proc_rem.returncode}, stderr={proc_rem.stderr!r}"
+                )
+        finally:
+            p4.unlink(missing_ok=True)
+
+    print("ALL 57 PY_CLEANROOM RFC 8949 §4.2, TRIAD & SECTION 6 PLACEMENT TESTS PASSED")
     return 0
 
 
