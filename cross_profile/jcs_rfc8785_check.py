@@ -14,6 +14,7 @@ import json
 import math
 import re
 import sys
+from decimal import Decimal
 
 _EXP_LEADING_ZERO_RE = re.compile(r"e([+-])0+(\d+)$")
 
@@ -33,11 +34,19 @@ def _jcs_float(val: float) -> str:
         raise ValueError("RFC 8785 forbids non-finite floats (NaN/Infinity)")
     if math.isclose(val, 0.0, abs_tol=0.0):
         return "0"
-    s = repr(val)
-    if "e" in s or "E" in s:
-        s = s.lower()
-        s = _EXP_LEADING_ZERO_RE.sub(r"e\1\2", s)
-    return s
+    abs_v = abs(val)
+    d = Decimal(repr(val)).normalize()
+    if abs_v >= 1e-6 and abs_v < 1e21:
+        s = format(d, "f")
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        return s
+    s = format(d, "e")
+    if "." in s:
+        mant, exp = s.split("e", 1)
+        mant = mant.rstrip("0").rstrip(".")
+        s = f"{mant}e{exp}"
+    return _EXP_LEADING_ZERO_RE.sub(r"e\1\2", s)
 
 
 def _utf16_key(s: str) -> bytes:
@@ -107,7 +116,15 @@ def main() -> int:
         (canon_str.startswith('{"a":['), "RFC 8785 ASCII key sort"),
         (canon_str.index("\U00010000") < canon_str.index("\ufffd"), "RFC 8785 UTF-16 code-unit sort"),
         (jcs_canonicalize(-0.0) == "0", "RFC 8785 -0.0 serializes to '0'"),
+        (jcs_canonicalize(1.0) == "1", "RFC 8785 1.0 serializes to '1'"),
+        (jcs_canonicalize(1e-6) == "0.000001", "RFC 8785 1e-6 fixed-point boundary"),
+        (jcs_canonicalize(1e20) == "100000000000000000000", "RFC 8785 1e20 fixed-point boundary"),
         (jcs_canonicalize(1e-7) == "1e-7", "RFC 8785 1e-7 drops leading exponent zero"),
+        (jcs_canonicalize(1e21) == "1e+21", "RFC 8785 1e21 scientific boundary"),
+        (
+            not verify_jcs_evidence(b"1e-6", jcs_sha256_hex(1e-6), require_canonical=True),
+            "non-canonical scientific 1e-6 rejected under require_canonical=True",
+        ),
         (nan_rejected, "RFC 8785 rejects NaN/Infinity"),
         (
             not verify_jcs_evidence(b'{"a":1,"a":2}', jcs_sha256_hex({"a": 2}), require_canonical=True),
