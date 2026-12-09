@@ -35,6 +35,11 @@
       "invariant": "I7_triad_selection_disambiguation_across_receipt",
       "proved": true,
       "solver_result": "unsat"
+    },
+    {
+      "invariant": "I8_exclusive_carriage_profile_and_canonical_binding",
+      "proved": true,
+      "solver_result": "unsat"
     }
   ]
 }

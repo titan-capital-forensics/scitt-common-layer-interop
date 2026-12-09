@@ -240,6 +240,42 @@ def main() -> int:
         )
     )
 
+    # I8: Profile-scoped exclusive carriage + unprotected-header non-authority + canonical CBOR binding.
+    # Under exclusive_carriage(profile), conforming carriage requires exactly one authenticated carrier
+    # (Xor(prot_auth, payload_auth)); unprotected-header decoration cannot satisfy or alter authenticated
+    # carriage; and non-minimal Tag 18 bytes (0xd8 0x12) never collide with canonical bytes (0xd2).
+    excl_profile = Bool("exclusive_carriage_profile")
+    prot_auth = Bool("prot_auth_present")
+    payload_auth = Bool("payload_auth_present")
+    unprot_present = Bool("unprot_present")
+    canonical_ok = Bool("canonical_cbor_ok")
+    conforming_exclusive = And(
+        canonical_ok,
+        Implies(excl_profile, Or(And(prot_auth, Not(payload_auth)), And(Not(prot_auth), payload_auth))),
+    )
+    nonmin_wire = Concat(bseq(b"\xd8\x12\x84"), prot, u1, pl, sig)
+    canon_wire = Concat(bseq(b"\xd2\x84"), prot, u1, pl, sig)
+    results.append(
+        prove(
+            "I8_exclusive_carriage_profile_and_canonical_binding",
+            And(
+                Implies(
+                    And(excl_profile, prot_auth, payload_auth),
+                    Not(conforming_exclusive),
+                ),
+                Implies(
+                    And(excl_profile, Not(prot_auth), Not(payload_auth), unprot_present),
+                    Not(conforming_exclusive),
+                ),
+                Implies(
+                    Not(canonical_ok),
+                    Not(conforming_exclusive),
+                ),
+                nonmin_wire != canon_wire,
+            ),
+        )
+    )
+
     out = {"all_proved": all(r["proved"] for r in results), "invariants": results}
     out_path = Path(__file__).resolve().parent / "z3_results.json"
     out_path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")

@@ -745,6 +745,7 @@ struct PlacementCase {
 enum PlacementVectorSet {
     Pair,
     Remaining,
+    ExclusiveFollowup,
 }
 
 const PAIR_PLACEMENT_SPECS: [(&str, &str, &str); 2] = [
@@ -770,6 +771,39 @@ const REMAINING_PLACEMENT_SPECS: [(&str, &str, &str); 6] = [
         "protected_reference_and_inspected_payload_has_no_citation",
         "protected_header",
         "inspected_no_citation",
+    ),
+];
+
+const EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS: [(&str, &str, &str); 6] = [
+    (
+        "selected_payload_inspected_and_citation_matches",
+        "payload",
+        "inspected_with_citation",
+    ),
+    (
+        "dual_carrier_same_citation_under_exclusive_carriage",
+        "protected_header",
+        "inspected_with_citation",
+    ),
+    (
+        "selected_payload_match_with_tampered_unprotected_header",
+        "payload",
+        "inspected_with_citation",
+    ),
+    (
+        "dual_carrier_conflicting_citations_under_exclusive_carriage",
+        "protected_header",
+        "inspected_with_citation",
+    ),
+    (
+        "noncanonical_cbor_carrier_rejected_strict",
+        "payload",
+        "noncanonical_cbor_rejected",
+    ),
+    (
+        "section13_protected_ref_visible_payload_withheld",
+        "protected_header",
+        "detached_signing_input_unavailable",
     ),
 ];
 
@@ -908,6 +942,7 @@ fn classify_section6_payload(
     "not_covered"
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_section6_carrier(
     selected_carrier: &str,
     payload_state: &str,
@@ -916,6 +951,9 @@ fn report_section6_carrier(
     prot_digest: Option<&[u8]>,
     unprot_present: bool,
     target_digest: &[u8],
+    payload_citation_state: &str,
+    payload_digest: Option<&[u8]>,
+    exclusive_carriage: bool,
 ) -> BTreeMap<String, String> {
     let unprot_status = if unprot_present {
         "PRESENT_IGNORED_AND_REPORTED"
@@ -941,6 +979,16 @@ fn report_section6_carrier(
                 if matched { "MATCHES" } else { "DOES_NOT_MATCH" },
                 "PROTECTED_HEADER_CITATION_ONLY",
             )
+        } else if selected_carrier == "payload"
+            && payload_state == "inspected_with_citation"
+            && payload_citation_state == "ONE"
+            && sig_verified
+        {
+            let matched = payload_digest == Some(target_digest);
+            (
+                if matched { "MATCHES" } else { "DOES_NOT_MATCH" },
+                "PAYLOAD_CITATION_ONLY",
+            )
         } else {
             ("NOT_EVALUATED", "NONE")
         };
@@ -958,6 +1006,12 @@ fn report_section6_carrier(
             "ONE" => {
                 if payload_state == "inspected_no_citation" && sig_verified {
                     "CONFORMING"
+                } else if payload_state == "inspected_with_citation" && sig_verified {
+                    if exclusive_carriage {
+                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                    } else {
+                        "CONFORMING"
+                    }
                 } else if is_unobservable {
                     "INDETERMINATE"
                 } else {
@@ -969,6 +1023,21 @@ fn report_section6_carrier(
         "payload" => {
             if payload_state == "inspected_no_citation" {
                 "NONCONFORMING_MISSING_REQUIRED_CITATION"
+            } else if payload_state == "inspected_with_citation"
+                && payload_citation_state == "ONE"
+                && sig_verified
+            {
+                match prot_state {
+                    "ABSENT" => "CONFORMING",
+                    "ONE" => {
+                        if exclusive_carriage {
+                            "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        } else {
+                            "CONFORMING"
+                        }
+                    }
+                    _ => "MALFORMED",
+                }
             } else if is_unobservable {
                 "INDETERMINATE"
             } else {
@@ -1085,17 +1154,31 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
             "cases contains the exact six Section 6 carrier-placement remaining cases".into(),
         );
         Some(PlacementVectorSet::Remaining)
+    } else if unique_ids
+        && doc.cases.len() == EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS.len()
+        && EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS
+            .iter()
+            .all(|(id, _, _)| by_id.contains_key(*id))
+    {
+        check(
+            true,
+            "cases contains the exact six Section 6 exclusive-carriage follow-up cases".into(),
+        );
+        Some(PlacementVectorSet::ExclusiveFollowup)
     } else {
         check(
             false,
-            "cases must match either the exact 2-case pair or exact 6-case remaining Section 6 set"
+            "cases must match the exact pair, remaining, or exclusive_followup Section 6 set"
                 .into(),
         );
         None
     };
 
     let mut other_digest_opt: Option<Vec<u8>> = None;
-    if vector_set == Some(PlacementVectorSet::Remaining) {
+    if matches!(
+        vector_set,
+        Some(PlacementVectorSet::Remaining | PlacementVectorSet::ExclusiveFollowup)
+    ) {
         if let (Some(other_utf8), Some(other_sha_hex)) = (
             doc.other_artifact_utf8.as_deref(),
             doc.other_artifact_sha256_hex.as_deref(),
@@ -1123,7 +1206,7 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
         ),
     );
     let (inspectable_ct, payload_citation_key) = match vector_set {
-        Some(PlacementVectorSet::Remaining) => (
+        Some(PlacementVectorSet::Remaining | PlacementVectorSet::ExclusiveFollowup) => (
             doc.profile_for_these_cases.inspectable_content_type.as_deref(),
             doc.profile_for_these_cases.payload_citation_key.as_deref(),
         ),
@@ -1138,7 +1221,7 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                 "profile_for_these_cases selects exclusive protected_header carriage".into(),
             );
         }
-        Some(PlacementVectorSet::Remaining) => {
+        Some(PlacementVectorSet::Remaining | PlacementVectorSet::ExclusiveFollowup) => {
             check(
                 doc.profile_for_these_cases.exclusive_carriage
                     && inspectable_ct == Some("application/cbor")
@@ -1157,6 +1240,7 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
     let active_specs: &[(&str, &str, &str)] = match vector_set {
         Some(PlacementVectorSet::Pair) => &PAIR_PLACEMENT_SPECS,
         Some(PlacementVectorSet::Remaining) => &REMAINING_PLACEMENT_SPECS,
+        Some(PlacementVectorSet::ExclusiveFollowup) => &EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS,
         None => &[],
     };
 
@@ -1178,6 +1262,60 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                 continue;
             }
         };
+        if cid == "noncanonical_cbor_carrier_rejected_strict" {
+            let strict_rejected = open_sign1(&raw, true).is_err();
+            check(
+                strict_rejected,
+                format!("{cid}: strict RFC 8949 Section 4.2.1 decoder rejects non-minimal CBOR"),
+            );
+            match open_sign1(&raw, false) {
+                Ok(s_perm) => {
+                    if let Some(CborValue::Map(cwt)) = map_get(&s_perm.protected_map, CWT_CLAIMS) {
+                        if let Some(CborValue::Tstr(v)) = map_get(cwt, ISS) {
+                            iss_vals.insert(v.clone());
+                        }
+                        if let Some(CborValue::Tstr(v)) = map_get(cwt, SUB) {
+                            sub_vals.insert(v.clone());
+                        }
+                        if let Some(CborValue::Bstr(v)) = map_get(cwt, CTI) {
+                            if !v.is_empty() {
+                                ctis.insert(v.clone());
+                            }
+                        }
+                    }
+                    if let (Some(vk), Some(pl)) = (vk_opt.as_ref(), s_perm.payload.as_deref()) {
+                        check(
+                            ed_verify_strict(
+                                vk,
+                                &to_be_signed(&s_perm.protected, pl, b""),
+                                &s_perm.signature,
+                            ),
+                            format!("{cid}: permissive control confirms Ed25519 signature over non-canonical bytes"),
+                        );
+                    }
+                }
+                Err(e) => check(false, format!("{cid}: permissive decode failed: {e}")),
+            }
+            let req_fields = [
+                ("whole_statement_carriage", "REJECTED_NONCANONICAL_CBOR"),
+                ("authenticated_selected_citation_match", "NOT_EVALUATED"),
+                ("match_scope", "NONE"),
+                ("protected_header_citation", "NOT_EVALUATED"),
+                ("unprotected_citation", "NOT_EVALUATED"),
+            ];
+            check(
+                cobj.expected.len() == req_fields.len()
+                    && req_fields.iter().all(|(f, _)| cobj.expected.contains_key(*f)),
+                format!("{cid}: expected object has exact 5 Section 6 reporting fields"),
+            );
+            for (f, val) in req_fields {
+                check(
+                    cobj.expected.get(f).map(String::as_str) == Some(val),
+                    format!("{cid}: {f} == {val:?}"),
+                );
+            }
+            continue;
+        }
         let s = match open_sign1(&raw, strict) {
             Ok(p) => {
                 check(
@@ -1308,22 +1446,54 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
             format!("{cid}: unprotected header citation is ABSENT or ONE ({unprot_state})"),
         );
 
-        if cid == "unprotected_only_matches_bytes_but_is_not_used" {
+        if cid == "unprotected_only_matches_bytes_but_is_not_used"
+            || cid == "selected_payload_match_with_tampered_unprotected_header"
+        {
+            let exp_unprot_dig = if cid == "selected_payload_match_with_tampered_unprotected_header" {
+                other_digest_opt.as_deref()
+            } else {
+                Some(target_digest.as_slice())
+            };
             check(
                 unprot_pairs.len() == 1
                     && unprot_state == "ONE"
-                    && unprot_dig.as_deref() == Some(target_digest.as_slice()),
-                format!("{cid}: unprotected header carries only the matching SHA-256 citation"),
+                    && exp_unprot_dig.is_some()
+                    && unprot_dig.as_deref() == exp_unprot_dig,
+                format!("{cid}: unprotected header carries only the SHA-256 citation"),
             );
         } else {
             check(unprot_pairs.is_empty(), format!("{cid}: unprotected header is empty"));
+        }
+
+        let (payload_cit_state, payload_cit_dig) = if observed_pl_state == "inspected_with_citation" {
+            match (s.payload.as_deref(), payload_citation_key) {
+                (Some(pl), Some(pck)) => match parse_cbor_exact(pl, strict) {
+                    Ok(item) => match item.value {
+                        CborValue::Map(m) => extract_single_sha256_citation_tstr(&m, pck),
+                        _ => ("MALFORMED", None),
+                    },
+                    Err(_) => ("MALFORMED", None),
+                },
+                _ => ("ABSENT", None),
+            }
+        } else {
+            ("ABSENT", None)
+        };
+        if observed_pl_state == "inspected_with_citation" {
+            check(
+                payload_cit_state == "ONE",
+                format!("{cid}: inspected payload carries ONE SHA-256 citation under {:?}", payload_citation_key),
+            );
         }
 
         match cid {
             "opaque_attached_payload_scoped_match"
             | "detached_signing_input_unavailable_header_read_only"
             | "hash_envelope_preimage_unavailable_scoped_match"
-            | "protected_reference_and_inspected_payload_has_no_citation" => {
+            | "protected_reference_and_inspected_payload_has_no_citation"
+            | "dual_carrier_same_citation_under_exclusive_carriage"
+            | "dual_carrier_conflicting_citations_under_exclusive_carriage"
+            | "section13_protected_ref_visible_payload_withheld" => {
                 check(
                     prot_state == "ONE" && prot_dig.as_deref() == Some(target_digest.as_slice()),
                     format!("{cid}: protected header carries ONE SHA-256 citation matching cited artifact"),
@@ -1398,13 +1568,19 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                         }
                     }
                 }
-                if cid == "unprotected_only_matches_bytes_but_is_not_used" {
+                if cid == "unprotected_only_matches_bytes_but_is_not_used"
+                    || cid == "selected_payload_match_with_tampered_unprotected_header"
+                {
+                    let exp_u_dig = if cid == "selected_payload_match_with_tampered_unprotected_header" {
+                        other_digest_opt.as_deref()
+                    } else {
+                        Some(target_digest.as_slice())
+                    };
                     let u_slice = &raw[s.unprotected_span.0..s.unprotected_span.1];
                     let malleable_ok = if prot_state == "ABSENT" {
-                        if let Some(rel_pos) = u_slice
-                            .windows(target_digest.len())
-                            .position(|w| w == target_digest.as_slice())
-                        {
+                        if let Some(rel_pos) = exp_u_dig.and_then(|d| {
+                            u_slice.windows(d.len()).position(|w| w == d)
+                        }) {
                             let mut tampered_raw = raw.clone();
                             tampered_raw[s.unprotected_span.0 + rel_pos] ^= 0x01;
                             match open_sign1(&tampered_raw, strict) {
@@ -1449,6 +1625,9 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                 prot_dig.as_deref(),
                 unprot_present,
                 &target_digest,
+                payload_cit_state,
+                payload_cit_dig.as_deref(),
+                doc.profile_for_these_cases.exclusive_carriage,
             );
             let req_fields = [
                 "whole_statement_carriage",
@@ -1490,7 +1669,7 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                 "Case A and Case B cite identical artifact SHA-256 digest".into(),
             );
         }
-        Some(PlacementVectorSet::Remaining) => {
+        Some(PlacementVectorSet::Remaining | PlacementVectorSet::ExclusiveFollowup) => {
             check(ctis.len() == 6, "all six statements have distinct cti values".into());
             check(
                 iss_vals.len() == 1 && sub_vals.len() == 1,
@@ -1600,6 +1779,32 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                         );
                     }
                 }
+                Some(PlacementVectorSet::ExclusiveFollowup) => {
+                    if let (Some(vk), Some(sc8d), Some(sc7)) = (
+                        vk_opt.as_ref(),
+                        parsed_map.get("section13_protected_ref_visible_payload_withheld"),
+                        parsed_map.get("selected_payload_inspected_and_citation_matches"),
+                    ) {
+                        check(
+                            ed_verify_strict(
+                                vk,
+                                &to_be_signed(&sc8d.protected, &det_bytes, b""),
+                                &sc8d.signature,
+                            ),
+                            "control: C8d signature is cryptographically valid over disclosed detached bytes".into(),
+                        );
+                        check(
+                            !ed_verify_strict(
+                                vk,
+                                &to_be_signed(&sc7.protected, &det_bytes, b""),
+                                &sc7.signature,
+                            ),
+                            "control: C7 signature fails when payload is swapped with C8d detached bytes".into(),
+                        );
+                    } else {
+                        check(false, "control: missing key or parsed C7/C8d cases".into());
+                    }
+                }
                 None => {}
             }
         }
@@ -1688,10 +1893,155 @@ fn cmd_verify_es256(pem_path: &Path, tbs_hex: &str, sig_hex: &str) -> ExitCode {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct MatrixFile {
+    test_only_key: TriadKey,
+    cited_artifact_sha256_hex: String,
+    profile_for_these_cases: PlacementProfile,
+    cells: Vec<MatrixCell>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MatrixCell {
+    id: String,
+    statement_hex: String,
+    given: BTreeMap<String, String>,
+    expected: BTreeMap<String, String>,
+}
+
+fn cmd_verify_matrix(matrix_path: &Path, strict: bool) -> ExitCode {
+    let raw_bytes = match fs::read(matrix_path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("read {}: {e}", matrix_path.display());
+            return ExitCode::from(1);
+        }
+    };
+    let doc: MatrixFile = match serde_json::from_slice(&raw_bytes) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("parse {}: {e}", matrix_path.display());
+            return ExitCode::from(1);
+        }
+    };
+    let Ok(vk) = EdVerifyingKey::from_public_key_pem(&doc.test_only_key.public_key_pem) else {
+        eprintln!("invalid public_key_pem");
+        return ExitCode::from(1);
+    };
+    let Ok(target_digest) = hex::decode(&doc.cited_artifact_sha256_hex) else {
+        eprintln!("invalid cited_artifact_sha256_hex");
+        return ExitCode::from(1);
+    };
+    let label = doc.profile_for_these_cases.citation_header_label;
+    let ict = doc.profile_for_these_cases.inspectable_content_type.as_deref();
+    let pck = doc.profile_for_these_cases.payload_citation_key.as_deref();
+    let excl = doc.profile_for_these_cases.exclusive_carriage;
+
+    let mut results = Vec::new();
+    let mut divergences = 0usize;
+    for cell in &doc.cells {
+        let selected_carrier = cell
+            .given
+            .get("selected_carrier")
+            .map(String::as_str)
+            .unwrap_or("");
+        let raw = hex::decode(&cell.statement_hex).unwrap_or_default();
+        let computed = match open_sign1(&raw, strict) {
+            Err(_) => {
+                let mut m = BTreeMap::new();
+                m.insert("whole_statement_carriage".into(), "REJECTED_NONCANONICAL_CBOR".into());
+                m.insert("authenticated_selected_citation_match".into(), "NOT_EVALUATED".into());
+                m.insert("match_scope".into(), "NONE".into());
+                m.insert("protected_header_citation".into(), "NOT_EVALUATED".into());
+                m.insert("unprotected_citation".into(), "NOT_EVALUATED".into());
+                m
+            }
+            Ok(s) => {
+                let unprot_slice = &s.raw_bytes[s.unprotected_span.0..s.unprotected_span.1];
+                let unprot_pairs = match parse_cbor_exact(unprot_slice, strict) {
+                    Ok(item) => match item.value {
+                        CborValue::Map(m) => m,
+                        _ => Vec::new(),
+                    },
+                    Err(_) => Vec::new(),
+                };
+                let pl_state = classify_section6_payload(
+                    &s.protected_map,
+                    &unprot_pairs,
+                    s.payload.as_deref(),
+                    ict,
+                    pck,
+                    strict,
+                );
+                let alg_ok =
+                    matches!(map_get(&s.protected_map, ALG), Some(CborValue::Nint(n)) if *n == EDDSA);
+                let sig_verified = match s.payload.as_deref() {
+                    Some(pl) if alg_ok => {
+                        ed_verify_strict(&vk, &to_be_signed(&s.protected, pl, b""), &s.signature)
+                    }
+                    _ => false,
+                };
+                let (prot_state, prot_dig) =
+                    extract_single_sha256_citation(&s.protected_map, label);
+                let unprot_present = map_get(&unprot_pairs, label).is_some();
+                let (pl_cit_state, pl_cit_dig) = if pl_state == "inspected_with_citation" {
+                    match (s.payload.as_deref(), pck) {
+                        (Some(pl), Some(k)) => match parse_cbor_exact(pl, strict) {
+                            Ok(item) => match item.value {
+                                CborValue::Map(m) => extract_single_sha256_citation_tstr(&m, k),
+                                _ => ("MALFORMED", None),
+                            },
+                            Err(_) => ("MALFORMED", None),
+                        },
+                        _ => ("ABSENT", None),
+                    }
+                } else {
+                    ("ABSENT", None)
+                };
+                report_section6_carrier(
+                    selected_carrier,
+                    pl_state,
+                    sig_verified,
+                    prot_state,
+                    prot_dig.as_deref(),
+                    unprot_present,
+                    &target_digest,
+                    pl_cit_state,
+                    pl_cit_dig.as_deref(),
+                    excl,
+                )
+            }
+        };
+        let matches = computed == cell.expected;
+        if !matches {
+            divergences += 1;
+        }
+        results.push(json!({
+            "id": cell.id,
+            "matches_expected": matches,
+            "computed": computed,
+        }));
+    }
+    println!(
+        "{}",
+        json!({
+            "ok": divergences == 0,
+            "total": results.len(),
+            "divergences": divergences,
+            "cells": results,
+        })
+    );
+    if divergences == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | verify-triad <triad.json> [--allow-noncanonical] | verify-placement <placement.json> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
+        eprintln!("Usage: scitt-common-layer-verifier <verify <dir> [--allow-noncanonical] | verify-triad <triad.json> [--allow-noncanonical] | verify-placement <placement.json> [--allow-noncanonical] | verify-matrix <matrix.json> [--allow-noncanonical] | inspect-batch [--allow-noncanonical] | verify-es256 <pem> <tbs_hex> <sig_hex>>");
         return ExitCode::from(2);
     }
     let strict = !args.iter().any(|a| a == "--allow-noncanonical");
@@ -1699,6 +2049,7 @@ fn main() -> ExitCode {
         "verify" if args.len() >= 3 => cmd_verify(Path::new(&args[2]), strict),
         "verify-triad" if args.len() >= 3 => cmd_verify_triad(Path::new(&args[2]), strict),
         "verify-placement" if args.len() >= 3 => cmd_verify_placement(Path::new(&args[2]), strict),
+        "verify-matrix" if args.len() >= 3 => cmd_verify_matrix(Path::new(&args[2]), strict),
         "inspect-batch" => cmd_inspect_batch(strict),
         "verify-es256" if args.len() >= 5 => {
             cmd_verify_es256(Path::new(&args[2]), &args[3], &args[4])
@@ -1949,5 +2300,54 @@ mod tests {
         let mut v_trunc = base_val.clone();
         v_trunc["cases"][3]["statement_hex"] = serde_json::Value::String("d28443".into());
         assert_rejected(&v_trunc, "rem_trunc_cbor");
+    }
+
+    #[test]
+    fn verify_placement_exclusive_followup_strict_passes_and_rejects_damaged_vectors() {
+        let excl_path = Path::new(
+            "../vectors/section_6_carrier_placement/carrier_placement_exclusive_followup.json",
+        );
+        let (failed, lines) = verify_placement_file(excl_path, true);
+        assert_eq!(
+            failed, 0,
+            "expected strict exclusive-followup placement verification to pass: {lines:?}"
+        );
+
+        let base_val: serde_json::Value =
+            serde_json::from_slice(&fs::read(excl_path).expect("read exclusive_followup"))
+                .expect("json");
+
+        let assert_rejected = |mutated: &serde_json::Value, tag: &str| {
+            let tmp = unique_tmp_path(tag);
+            fs::write(&tmp, serde_json::to_vec(mutated).expect("ser")).expect("write tmp");
+            let (f, _) = verify_placement_file(&tmp, true);
+            let _ = fs::remove_file(&tmp);
+            assert!(f > 0, "expected damaged exclusive_followup `{tag}` to be rejected");
+        };
+
+        // 1. C7 tampered signature rejected
+        let mut v_c7 = base_val.clone();
+        let mut c7_bytes = hex::decode(v_c7["cases"][0]["statement_hex"].as_str().unwrap()).unwrap();
+        let last = c7_bytes.len() - 1;
+        c7_bytes[last] ^= 0x01;
+        v_c7["cases"][0]["statement_hex"] = serde_json::Value::String(hex::encode(c7_bytes));
+        assert_rejected(&v_c7, "excl_c7_sig");
+
+        // 2. C8 falsified as CONFORMING instead of NONCONFORMING_DUPLICATE_CARRIAGE rejected
+        let mut v_c8 = base_val.clone();
+        v_c8["cases"][1]["expected"]["whole_statement_carriage"] =
+            serde_json::Value::String("CONFORMING".into());
+        assert_rejected(&v_c8, "excl_c8_conf");
+
+        // 3. C8c falsified as CONFORMING instead of REJECTED_NONCANONICAL_CBOR rejected
+        let mut v_c8c = base_val.clone();
+        v_c8c["cases"][4]["expected"]["whole_statement_carriage"] =
+            serde_json::Value::String("CONFORMING".into());
+        assert_rejected(&v_c8c, "excl_c8c_conf");
+
+        // 4. Non-private-use header label rejected
+        let mut v_lbl = base_val.clone();
+        v_lbl["profile_for_these_cases"]["citation_header_label"] = serde_json::json!(-100);
+        assert_rejected(&v_lbl, "excl_bad_label");
     }
 }

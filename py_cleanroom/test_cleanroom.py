@@ -66,7 +66,7 @@ def main() -> int:
     s_nil = vc.open_sign1(bytes.fromhex("d28443a10127a0f640"), strict=True)
     if s_nil.payload is not None:
         raise AssertionError("Expected None payload for nil")
-    proc = subprocess.run(  # noqa: S603
+    proc = subprocess.run(
         [sys.executable, str(Path(__file__).resolve().parent / "verify_cleanroom.py"), "inspect-batch"],
         input="d28443a10127a0f640\n",
         text=True,
@@ -277,7 +277,7 @@ def main() -> int:
         / "section_6_carrier_placement"
         / "check_remaining.py"
     )
-    proc_valid = subprocess.run(  # noqa: S603
+    proc_valid = subprocess.run(
         [sys.executable, "-I", str(check_rem_script), str(remaining_path)],
         text=True,
         capture_output=True,
@@ -296,7 +296,7 @@ def main() -> int:
             json.dump(damaged_obj, tf4)
             p4 = Path(tf4.name)
         try:
-            proc_rem = subprocess.run(  # noqa: S603
+            proc_rem = subprocess.run(
                 [sys.executable, "-I", str(check_rem_script), str(p4)],
                 text=True,
                 capture_output=True,
@@ -310,7 +310,81 @@ def main() -> int:
         finally:
             p4.unlink(missing_ok=True)
 
-    print("ALL 57 PY_CLEANROOM RFC 8949 §4.2, TRIAD & SECTION 6 PLACEMENT TESTS PASSED")
+    # 14. Section 6 exclusive-carriage follow-up (C7, C8, C8a-C8d) + damaged-vector refusal
+    excl_path = (
+        Path(__file__).resolve().parent.parent
+        / "vectors"
+        / "section_6_carrier_placement"
+        / "carrier_placement_exclusive_followup.json"
+    )
+    if vc.cmd_verify_placement(excl_path, as_json=False, strict=True) != 0:
+        raise AssertionError("Expected strict exclusive_followup placement verification to pass")
+
+    base_excl = json.loads(excl_path.read_text(encoding="utf-8"))
+
+    # C7 tampered signature rejected
+    e_c7_sig = json.loads(json.dumps(base_excl))
+    raw_c7 = bytearray.fromhex(e_c7_sig["cases"][0]["statement_hex"])
+    raw_c7[-1] ^= 0x01
+    e_c7_sig["cases"][0]["statement_hex"] = bytes(raw_c7).hex()
+    _expect_placement_fails(e_c7_sig, "exclusive_followup C7 tampered signature")
+
+    # C8 falsified as CONFORMING instead of NONCONFORMING_DUPLICATE_CARRIAGE rejected
+    e_c8_conf = json.loads(json.dumps(base_excl))
+    e_c8_conf["cases"][1]["expected"]["whole_statement_carriage"] = "CONFORMING"
+    _expect_placement_fails(e_c8_conf, "exclusive_followup C8 falsified as CONFORMING")
+
+    # C8c falsified as CONFORMING instead of REJECTED_NONCANONICAL_CBOR rejected
+    e_c8c_conf = json.loads(json.dumps(base_excl))
+    e_c8c_conf["cases"][4]["expected"]["whole_statement_carriage"] = "CONFORMING"
+    _expect_placement_fails(e_c8c_conf, "exclusive_followup C8c falsified as CONFORMING")
+
+    # Non-private-use header label rejected
+    e_lbl = json.loads(json.dumps(base_excl))
+    e_lbl["profile_for_these_cases"]["citation_header_label"] = -100
+    _expect_placement_fails(e_lbl, "exclusive_followup non-private-use header label (-100)")
+
+    # Standalone check_exclusive_followup.py passes valid and refuses damaged
+    check_excl_script = (
+        Path(__file__).resolve().parent.parent
+        / "vectors"
+        / "section_6_carrier_placement"
+        / "check_exclusive_followup.py"
+    )
+    proc_excl_ok = subprocess.run(
+        [sys.executable, "-I", str(check_excl_script), str(excl_path)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc_excl_ok.returncode != 0 or "77 of 77 checks pass" not in proc_excl_ok.stdout or proc_excl_ok.stderr:
+        raise AssertionError(
+            f"Expected check_exclusive_followup.py baseline pass, got rc={proc_excl_ok.returncode}, stderr={proc_excl_ok.stderr!r}"
+        )
+    for label, damaged_obj in (
+        ("C7 tampered signature", e_c7_sig),
+        ("C8 falsified CONFORMING", e_c8_conf),
+        ("C8c falsified CONFORMING", e_c8c_conf),
+    ):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf5:
+            json.dump(damaged_obj, tf5)
+            p5 = Path(tf5.name)
+        try:
+            proc_excl_bad = subprocess.run(
+                [sys.executable, "-I", str(check_excl_script), str(p5)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if proc_excl_bad.returncode != 1 or "FAIL  " not in proc_excl_bad.stdout or proc_excl_bad.stderr:
+                raise AssertionError(
+                    f"Expected check_exclusive_followup.py clean refusal for {label}, "
+                    f"got rc={proc_excl_bad.returncode}, stderr={proc_excl_bad.stderr!r}"
+                )
+        finally:
+            p5.unlink(missing_ok=True)
+
+    print("ALL 64 PY_CLEANROOM RFC 8949 §4.2, TRIAD & SECTION 6 PLACEMENT TESTS PASSED")
     return 0
 
 

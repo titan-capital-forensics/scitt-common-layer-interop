@@ -24,8 +24,15 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
+    load_pem_public_key,
+)
 
 ALG, CONTENT_TYPE, KID, CWT_CLAIMS = 1, 3, 4, 15
 HASH_ENVELOPE_ALG, HASH_ENVELOPE_PREIMAGE_CT, HASH_ENVELOPE_LOCATION = 258, 259, 260
@@ -1066,6 +1073,9 @@ def _report_section6_carrier(
     prot_digest: bytes | None,
     unprot_present: bool,
     target_digest: bytes,
+    payload_citation_state: str = "ABSENT",
+    payload_digest: bytes | None = None,
+    exclusive_carriage: bool = True,
 ) -> dict[str, str]:
     unprot_status = "PRESENT_IGNORED_AND_REPORTED" if unprot_present else "ABSENT"
     if prot_state == "ABSENT":
@@ -1078,6 +1088,15 @@ def _report_section6_carrier(
     if selected_carrier == "protected_header" and prot_state == "ONE" and prot_digest is not None and sig_verified:
         auth_match = "MATCHES" if prot_digest == target_digest else "DOES_NOT_MATCH"
         scope = "PROTECTED_HEADER_CITATION_ONLY"
+    elif (
+        selected_carrier == "payload"
+        and payload_state == "inspected_with_citation"
+        and payload_citation_state == "ONE"
+        and payload_digest is not None
+        and sig_verified
+    ):
+        auth_match = "MATCHES" if payload_digest == target_digest else "DOES_NOT_MATCH"
+        scope = "PAYLOAD_CITATION_ONLY"
     else:
         auth_match = "NOT_EVALUATED"
         scope = "NONE"
@@ -1093,6 +1112,8 @@ def _report_section6_carrier(
         elif prot_state == "ONE":
             if payload_state == "inspected_no_citation" and sig_verified:
                 carriage = "CONFORMING"
+            elif payload_state == "inspected_with_citation" and sig_verified:
+                carriage = "NONCONFORMING_DUPLICATE_CARRIAGE" if exclusive_carriage else "CONFORMING"
             elif payload_state in unobservable_states:
                 carriage = "INDETERMINATE"
             else:
@@ -1102,6 +1123,13 @@ def _report_section6_carrier(
     elif selected_carrier == "payload":
         if payload_state == "inspected_no_citation":
             carriage = "NONCONFORMING_MISSING_REQUIRED_CITATION"
+        elif payload_state == "inspected_with_citation" and payload_citation_state == "ONE" and sig_verified:
+            if prot_state == "ABSENT":
+                carriage = "CONFORMING"
+            elif prot_state == "ONE":
+                carriage = "NONCONFORMING_DUPLICATE_CARRIAGE" if exclusive_carriage else "CONFORMING"
+            else:
+                carriage = "MALFORMED"
         elif payload_state in unobservable_states:
             carriage = "INDETERMINATE"
         else:
@@ -1130,6 +1158,15 @@ REMAINING_PLACEMENT_SPECS: list[tuple[str, str, str]] = [
     ("selected_payload_inspected_and_citation_absent", "payload", "inspected_no_citation"),
     ("unprotected_only_matches_bytes_but_is_not_used", "protected_header", "inspected_no_citation"),
     ("protected_reference_and_inspected_payload_has_no_citation", "protected_header", "inspected_no_citation"),
+]
+
+EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS: list[tuple[str, str, str]] = [
+    ("selected_payload_inspected_and_citation_matches", "payload", "inspected_with_citation"),
+    ("dual_carrier_same_citation_under_exclusive_carriage", "protected_header", "inspected_with_citation"),
+    ("selected_payload_match_with_tampered_unprotected_header", "payload", "inspected_with_citation"),
+    ("dual_carrier_conflicting_citations_under_exclusive_carriage", "protected_header", "inspected_with_citation"),
+    ("noncanonical_cbor_carrier_rejected_strict", "payload", "noncanonical_cbor_rejected"),
+    ("section13_protected_ref_visible_payload_withheld", "protected_header", "detached_signing_input_unavailable"),
 ]
 
 
@@ -1238,6 +1275,7 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
 
         pair_ids = [spec[0] for spec in PAIR_PLACEMENT_SPECS]
         remaining_ids = [spec[0] for spec in REMAINING_PLACEMENT_SPECS]
+        exclusive_ids = [spec[0] for spec in EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS]
         vector_set: str | None = None
         active_specs: list[tuple[str, str, str]] = []
         if unique_case_ids and set(cases_by_id.keys()) == set(pair_ids) and len(cases_by_id) == 2:
@@ -1248,11 +1286,15 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
             vector_set = "remaining"
             active_specs = REMAINING_PLACEMENT_SPECS
             check(True, "cases contains the exact six Section 6 carrier-placement remaining cases")
+        elif unique_case_ids and set(cases_by_id.keys()) == set(exclusive_ids) and len(cases_by_id) == 6:
+            vector_set = "exclusive_followup"
+            active_specs = EXCLUSIVE_FOLLOWUP_PLACEMENT_SPECS
+            check(True, "cases contains the exact six Section 6 exclusive-carriage follow-up cases")
         else:
-            check(False, "cases must match either the exact 2-case pair or exact 6-case remaining Section 6 set")
+            check(False, "cases must match the exact pair, remaining, or exclusive_followup Section 6 set")
 
         other_digest: bytes | None = None
-        if vector_set == "remaining":
+        if vector_set in ("remaining", "exclusive_followup"):
             other_utf8 = doc.get("other_artifact_utf8")
             other_sha_hex = doc.get("other_artifact_sha256_hex")
             if isinstance(other_utf8, str) and isinstance(other_sha_hex, str) and len(other_sha_hex) == 64:
@@ -1291,7 +1333,7 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     prof.get("selected_carrier") == "protected_header" and prof.get("exclusive_carriage") is True,
                     "profile_for_these_cases selects exclusive protected_header carriage",
                 )
-            elif vector_set == "remaining":
+            elif vector_set in ("remaining", "exclusive_followup"):
                 raw_ict = prof.get("inspectable_content_type")
                 raw_pck = prof.get("payload_citation_key")
                 if isinstance(raw_ict, str) and raw_ict:
@@ -1328,6 +1370,62 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                 continue
             try:
                 raw = bytes.fromhex(stmt_hex)
+            except ValueError as exc:
+                check(False, f"{cid}: invalid statement_hex: {exc}")
+                continue
+
+            if cid == "noncanonical_cbor_carrier_rejected_strict":
+                strict_rejected = False
+                try:
+                    open_sign1(raw, strict=True)
+                except Malformed:
+                    strict_rejected = True
+                check(strict_rejected, f"{cid}: strict RFC 8949 Section 4.2.1 decoder rejects non-minimal CBOR")
+                try:
+                    s_perm = open_sign1(raw, strict=False)
+                except Malformed as exc:
+                    check(False, f"{cid}: permissive control decode failed: {exc}")
+                    continue
+                ok_cwt_p, cwt_p = _get_int_key(s_perm.protected_map, CWT_CLAIMS)
+                if ok_cwt_p and isinstance(cwt_p, dict):
+                    _, iss_p = _get_int_key(cwt_p, ISS)
+                    _, sub_p = _get_int_key(cwt_p, SUB)
+                    _, cti_p = _get_int_key(cwt_p, CTI)
+                    if isinstance(iss_p, str):
+                        iss_vals.add(iss_p)
+                    if isinstance(sub_p, str):
+                        sub_vals.add(sub_p)
+                    if isinstance(cti_p, bytes):
+                        ctis[cid] = cti_p
+                if vk is not None and isinstance(s_perm.payload, bytes):
+                    check(
+                        signature_ok(vk, s_perm.signature, to_be_signed(s_perm.protected, s_perm.payload, b"")),
+                        f"{cid}: permissive control confirms Ed25519 signature over non-canonical bytes",
+                    )
+                computed = {
+                    "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+                    "authenticated_selected_citation_match": "NOT_EVALUATED",
+                    "match_scope": "NONE",
+                    "protected_header_citation": "NOT_EVALUATED",
+                    "unprotected_citation": "NOT_EVALUATED",
+                }
+                req_fields = (
+                    "whole_statement_carriage",
+                    "authenticated_selected_citation_match",
+                    "match_scope",
+                    "protected_header_citation",
+                    "unprotected_citation",
+                )
+                check(
+                    set(expected.keys()) == set(req_fields),
+                    f"{cid}: expected object has exact 5 Section 6 reporting fields",
+                )
+                for field in req_fields:
+                    check(computed.get(field) == expected.get(field), f"{cid}: {field} == {expected.get(field)!r}")
+                cases_summary[cid] = {"size_bytes": len(raw), "computed": computed}
+                continue
+
+            try:
                 s = open_sign1(raw, strict=strict)
                 check(s.tagged, f"{cid}: decoded strict RFC 8949 Tag 18 COSE_Sign1 ({len(raw)}B)")
             except (ValueError, Malformed) as exc:
@@ -1419,19 +1517,46 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                 f"{cid}: unprotected header citation is ABSENT or ONE ({unprot_state})",
             )
 
-            if cid == "unprotected_only_matches_bytes_but_is_not_used":
+            if cid in {
+                "unprotected_only_matches_bytes_but_is_not_used",
+                "selected_payload_match_with_tampered_unprotected_header",
+            }:
+                exp_unprot_dig = (
+                    other_digest
+                    if cid == "selected_payload_match_with_tampered_unprotected_header"
+                    else target_digest
+                )
                 check(
-                    len(s.unprotected) == 1 and unprot_state == "ONE" and target_digest is not None and unprot_dig == target_digest,
-                    f"{cid}: unprotected header carries only the matching SHA-256 citation",
+                    len(s.unprotected) == 1 and unprot_state == "ONE" and exp_unprot_dig is not None and unprot_dig == exp_unprot_dig,
+                    f"{cid}: unprotected header carries only the SHA-256 citation",
                 )
             else:
                 check(len(s.unprotected) == 0, f"{cid}: unprotected header is empty")
+
+            payload_cit_state, payload_cit_dig = ("ABSENT", None)
+            if (
+                observed_pl_state == "inspected_with_citation"
+                and isinstance(s.payload, bytes)
+                and payload_citation_key is not None
+            ):
+                pl_dec = parse_cbor_exact(s.payload, strict=strict)
+                if isinstance(pl_dec.value, dict):
+                    payload_cit_state, payload_cit_dig = _extract_single_sha256_citation_tstr(
+                        pl_dec.value, payload_citation_key
+                    )
+                check(
+                    payload_cit_state == "ONE",
+                    f"{cid}: inspected payload carries ONE SHA-256 citation under {payload_citation_key!r}",
+                )
 
             if cid in {
                 "opaque_attached_payload_scoped_match",
                 "detached_signing_input_unavailable_header_read_only",
                 "hash_envelope_preimage_unavailable_scoped_match",
                 "protected_reference_and_inspected_payload_has_no_citation",
+                "dual_carrier_same_citation_under_exclusive_carriage",
+                "dual_carrier_conflicting_citations_under_exclusive_carriage",
+                "section13_protected_ref_visible_payload_withheld",
             }:
                 check(
                     prot_state == "ONE" and target_digest is not None and prot_dig == target_digest,
@@ -1484,33 +1609,45 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                             )
                         else:
                             check(False, f"{cid}: could not locate citation digest bytes in raw protected header")
-                    if cid == "unprotected_only_matches_bytes_but_is_not_used" and target_digest is not None:
-                        u_start, u_end = s.unprotected_span
-                        rel_pos = raw[u_start:u_end].find(target_digest)
-                        malleable_ok = False
-                        if rel_pos >= 0 and prot_state == "ABSENT":
-                            tampered_raw = bytearray(raw)
-                            tampered_raw[u_start + rel_pos] ^= 0x01
-                            try:
-                                s_tampered = open_sign1(bytes(tampered_raw), strict=strict)
-                            except Malformed:
-                                s_tampered = None
-                            if (
-                                s_tampered is not None
-                                and s_tampered.protected == s.protected
-                                and s_tampered.unprotected != s.unprotected
-                                and s_tampered.payload == s.payload
-                                and isinstance(s_tampered.payload, bytes)
-                            ):
-                                malleable_ok = signature_ok(
-                                    vk,
-                                    s_tampered.signature,
-                                    to_be_signed(s_tampered.protected, s_tampered.payload, b""),
-                                )
-                        check(
-                            malleable_ok,
-                            f"{cid}: signature still verifies when 1 bit of unprotected citation flips (malleability control)",
+                    if (
+                        cid
+                        in {
+                            "unprotected_only_matches_bytes_but_is_not_used",
+                            "selected_payload_match_with_tampered_unprotected_header",
+                        }
+                    ):
+                        exp_unprot_dig = (
+                            other_digest
+                            if cid == "selected_payload_match_with_tampered_unprotected_header"
+                            else target_digest
                         )
+                        if exp_unprot_dig is not None:
+                            u_start, u_end = s.unprotected_span
+                            rel_pos = raw[u_start:u_end].find(exp_unprot_dig)
+                            malleable_ok = False
+                            if rel_pos >= 0 and prot_state == "ABSENT":
+                                tampered_raw = bytearray(raw)
+                                tampered_raw[u_start + rel_pos] ^= 0x01
+                                try:
+                                    s_tampered = open_sign1(bytes(tampered_raw), strict=strict)
+                                except Malformed:
+                                    s_tampered = None
+                                if (
+                                    s_tampered is not None
+                                    and s_tampered.protected == s.protected
+                                    and s_tampered.unprotected != s.unprotected
+                                    and s_tampered.payload == s.payload
+                                    and isinstance(s_tampered.payload, bytes)
+                                ):
+                                    malleable_ok = signature_ok(
+                                        vk,
+                                        s_tampered.signature,
+                                        to_be_signed(s_tampered.protected, s_tampered.payload, b""),
+                                    )
+                            check(
+                                malleable_ok,
+                                f"{cid}: signature still verifies when 1 bit of unprotected citation flips (malleability control)",
+                            )
                 else:
                     check(False, f"{cid}: verifier key or attached payload unavailable")
 
@@ -1523,6 +1660,9 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     prot_dig,
                     unprot_present,
                     target_digest,
+                    payload_citation_state=payload_cit_state,
+                    payload_digest=payload_cit_dig,
+                    exclusive_carriage=bool(isinstance(prof, dict) and prof.get("exclusive_carriage", True)),
                 )
                 req_fields = (
                     "whole_statement_carriage",
@@ -1551,7 +1691,7 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                 len(cited_digests) == 2 and len(set(cited_digests.values())) == 1,
                 "Case A and Case B cite identical artifact SHA-256 digest",
             )
-        elif vector_set == "remaining":
+        elif vector_set in ("remaining", "exclusive_followup"):
             check(len(ctis) == 6 and len(set(ctis.values())) == 6, "all six statements have distinct cti values")
             check(len(iss_vals) == 1 and len(sub_vals) == 1, "all six statements share identical iss and sub")
 
@@ -1629,6 +1769,20 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     )
                 else:
                     check(False, "control: generator_disclosure.hash_envelope_preimage_hex/sha256_hex and C1 required")
+            elif vector_set == "exclusive_followup":
+                sc8d = parsed_cases.get("section13_protected_ref_visible_payload_withheld")
+                sc7 = parsed_cases.get("selected_payload_inspected_and_citation_matches")
+                if vk is not None and det_bytes is not None and sc8d is not None and sc7 is not None:
+                    check(
+                        signature_ok(vk, sc8d.signature, to_be_signed(sc8d.protected, det_bytes, b"")),
+                        "control: C8d signature is cryptographically valid over disclosed detached bytes",
+                    )
+                    check(
+                        not signature_ok(vk, sc7.signature, to_be_signed(sc7.protected, det_bytes, b"")),
+                        "control: C7 signature fails when payload is swapped with C8d detached bytes",
+                    )
+                else:
+                    check(False, "control: missing key, detached bytes, or parsed C7/C8d cases")
         else:
             check(False, "generator_disclosure.detached_payload_hex and sha256_hex are required")
 

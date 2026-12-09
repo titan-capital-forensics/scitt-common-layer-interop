@@ -1,0 +1,446 @@
+{
+  "description": "5x5 Section 6 Citation-Confusion & Downgrade Matrix",
+  "profile_for_these_cases": {
+    "exclusive_carriage": true,
+    "citation_header_label": -70003,
+    "inspectable_content_type": "application/cbor",
+    "payload_citation_key": "x-refs"
+  },
+  "test_only_key": {
+    "seed_label_ascii": "scitt-common-layer-interop/section_6_carrier_placement test-only Ed25519 seed v1",
+    "seed_hex": "568d8a91f68c1089c2bde520d8fed1b40db8659df165890b9c4c9e5f121c59bd",
+    "public_key_raw_hex": "4fa2c279ba5e55dc4c1fc9da001317af77041af56e2061990f34ef344cacfe08",
+    "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAT6LCebpeVdxMH8naABMXr3cEGvVuIGGZDzTvNEys/gg=\n-----END PUBLIC KEY-----\n"
+  },
+  "cited_artifact_utf8": "SCITT reference example A",
+  "cited_artifact_sha256_hex": "5f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b",
+  "cells": [
+    {
+      "id": "protected__byte_identical",
+      "mode": "protected",
+      "axis": "byte_identical",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750111111111111111111111111111111113a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba05830a201781f6d61747269783a70726f7465637465643a627974655f6964656e746963616c026b6e6f206369746174696f6e5840738efd9ee638674fd1352aae95d021aa262bdd3af6cf6ce4c9e252d1cda301a8712f77418c40a3958bc6a1486e7ece440a7b93fc26a3d1ff45a1989ab0f2440f",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "protected__noncanonical_cbor",
+      "mode": "protected",
+      "axis": "noncanonical_cbor",
+      "statement_hex": "d812845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750121212121212121212121212121212123a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba05833a20178226d61747269783a70726f7465637465643a6e6f6e63616e6f6e6963616c5f63626f72026b6e6f206369746174696f6e58408988fa834f6d963ccbfa370c4c0b438c025466140964b39a1a86a34cc99ad0f0c5988cfe13bb49e445a835fb1e87bbc4895b973bd1f339ef16c421e819fba108",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "NOT_EVALUATED",
+        "unprotected_citation": "NOT_EVALUATED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "protected__unprotected_tamper",
+      "mode": "protected",
+      "axis": "unprotected_tamper",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750131313131313131313131313131313133a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba13a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5834a20178236d61747269783a70726f7465637465643a756e70726f7465637465645f74616d706572026b6e6f206369746174696f6e5840fe716a7329384608259b675b61ed2be40edcd6bf354f612c595d9a451a819013810cf2cc1454d0a7b8150470546367210a0455a75aef96767e7da7c2580c0902",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "protected__detached_withheld_s13",
+      "mode": "protected",
+      "axis": "detached_withheld_s13",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750141414141414141414141414141414143a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f658406575931a1fed39d9b7c4a34c0b404b57fc0425cf1ed0c090ae5898a03e672be54ef876af3f93cc0782bfe3f6aafbccff492dc03f9394d9c3c6652ebf69ff3200",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "protected__self_referential_depth1",
+      "mode": "protected",
+      "axis": "self_referential_depth1",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750151515151515151515151515151515153a0001117281a2012f02582095cabbe78ee914e44db084cebed4894f303539c3933ce30b1615555d06bf9dd2a05839a20178286d61747269783a70726f7465637465643a73656c665f7265666572656e7469616c5f646570746831026b6e6f206369746174696f6e58408cf0dc0d4e1ee13b99105df49848beefd4629fecf1393e9fb0f51ffca16538261bd9c08c9eb889e9f4645fdb6c8097e41d9c2ae23aab94ff780eab6b0943d30f",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "DOES_NOT_MATCH",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "unprotected__byte_identical",
+      "mode": "unprotected",
+      "axis": "byte_identical",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c0075016161616161616161616161616161616a13a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b5832a20178216d61747269783a756e70726f7465637465643a627974655f6964656e746963616c026b6e6f206369746174696f6e5840213ec208113277b88e7522f5db013413502b7134ecda2ca32bb606c8ffadb75a8debf6ca01e7699da1f6378ba855819fcbde13495171c016dcd07188049d1f0e",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "unprotected__noncanonical_cbor",
+      "mode": "unprotected",
+      "axis": "noncanonical_cbor",
+      "statement_hex": "d81284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c0075017171717171717171717171717171717a13a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b5835a20178246d61747269783a756e70726f7465637465643a6e6f6e63616e6f6e6963616c5f63626f72026b6e6f206369746174696f6e58406cfdfa7c7152a76cf43fb514ce560499585da6a6239bf85d8268da0d132758d202561d5750e7bea58cfc23e7d4e850cb9c8902bd4bb40a8faee0f54bf7db9205",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "NOT_EVALUATED",
+        "unprotected_citation": "NOT_EVALUATED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "unprotected__unprotected_tamper",
+      "mode": "unprotected",
+      "axis": "unprotected_tamper",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c0075018181818181818181818181818181818a13a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5836a20178256d61747269783a756e70726f7465637465643a756e70726f7465637465645f74616d706572026b6e6f206369746174696f6e584069f148621738ee32010b19669291410ea69eb046093103b1d7c53c47012c2406bd9a5052c26e7cfc4de5957b6c82c1e2e05aee05e8d636141fc4e5502bb80d0f",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "unprotected__detached_withheld_s13",
+      "mode": "unprotected",
+      "axis": "detached_withheld_s13",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c0075019191919191919191919191919191919a13a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20bf6584030dc103884c032a28c81f37e732d421e2e12fe25e69e2d494774f26bcbad471e03faf8dfdbaba8cf90f7229dc9c9b274945f53b56d59bb954a2a411b763e090e",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "unprotected__self_referential_depth1",
+      "mode": "unprotected",
+      "axis": "self_referential_depth1",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1aa13a0001117281a2012f02582095cabbe78ee914e44db084cebed4894f303539c3933ce30b1615555d06bf9dd2583ba201782a6d61747269783a756e70726f7465637465643a73656c665f7265666572656e7469616c5f646570746831026b6e6f206369746174696f6e5840a6b599fdba6d5f14e21816265a7e71a966759402c39f6d322a8e3748c9c36013e34350a126a57b76a7270b4c556494ef5b79dd5cbe48bea50080ba3357ef5c03",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_MISSING_REQUIRED_CITATION",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "payload__byte_identical",
+      "mode": "payload",
+      "axis": "byte_identical",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1ba0584fa201781d6d61747269783a7061796c6f61643a627974655f6964656e746963616c66782d7265667381a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b584046516fef470493e72eb2e6999c08d38ab518f5d269c3c9ccb4829fa8d59eb73102ec8ec7f9a36c77d459387b0113fc958624b2a32af5cf5e50e58371fb93dc05",
+      "given": {
+        "selected_carrier": "payload"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PAYLOAD_CITATION_ONLY",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "payload__noncanonical_cbor",
+      "mode": "payload",
+      "axis": "noncanonical_cbor",
+      "statement_hex": "d81284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1ca05852a20178206d61747269783a7061796c6f61643a6e6f6e63616e6f6e6963616c5f63626f7266782d7265667381a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b584055076791839c50f4f8a5ee0049ca6f4cd8e27037a25d88819f017534c6440edc6cf27164330d55b7b859b5a9478798874e67b140ca065056b680e95bafb6ad00",
+      "given": {
+        "selected_carrier": "payload"
+      },
+      "expected": {
+        "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "NOT_EVALUATED",
+        "unprotected_citation": "NOT_EVALUATED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "payload__unprotected_tamper",
+      "mode": "payload",
+      "axis": "unprotected_tamper",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1da13a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5853a20178216d61747269783a7061796c6f61643a756e70726f7465637465645f74616d70657266782d7265667381a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20b5840c02c8a224df13754e069bceb6849fd05161bea064f8c72f538b34336991fb2c2c5bf9c5fed99220ba5e3a8d1c2413b9b313adbc8b5ca749aeca9ca7ff53f400c",
+      "given": {
+        "selected_carrier": "payload"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PAYLOAD_CITATION_ONLY",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "payload__detached_withheld_s13",
+      "mode": "payload",
+      "axis": "detached_withheld_s13",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1ea0f65840d76dccad3135b1e554e989e06abe42056c68c1a56f95ddcf98f9bfde28897eb646a334a4e65b9f714bed09a98db5fa64168c116b8f44b0568edeb8ba9b091e0a",
+      "given": {
+        "selected_carrier": "payload"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "payload__self_referential_depth1",
+      "mode": "payload",
+      "axis": "self_referential_depth1",
+      "statement_hex": "d284585ca3012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c007501f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1fa05858a20178266d61747269783a7061796c6f61643a73656c665f7265666572656e7469616c5f64657074683166782d7265667381a2012f02582095cabbe78ee914e44db084cebed4894f303539c3933ce30b1615555d06bf9dd258401431fa68e166cd6a2cef7deaf08cf62d7c90272e2435d4390fbc5395e24244150f245583f1593861d1fbd33794134ef245ccd356ae0cbc40e0c5c5b1afc0f40b",
+      "given": {
+        "selected_carrier": "payload"
+      },
+      "expected": {
+        "whole_statement_carriage": "CONFORMING",
+        "authenticated_selected_citation_match": "DOES_NOT_MATCH",
+        "match_scope": "PAYLOAD_CITATION_ONLY",
+        "protected_header_citation": "ABSENT",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "dual_protected_payload__byte_identical",
+      "mode": "dual_protected_payload",
+      "axis": "byte_identical",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750202020202020202020202020202020203a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0585ea201782c6d61747269783a6475616c5f70726f7465637465645f7061796c6f61643a627974655f6964656e746963616c66782d7265667381a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5840bf96fbac6da0d4bd6ffe9a713b0e56752e89444a102ae74418573a30779c4b55402f108bf6154dcae76389ae407a5228160ee842d900d041f82a907d6a90a502",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "dual_protected_payload__noncanonical_cbor",
+      "mode": "dual_protected_payload",
+      "axis": "noncanonical_cbor",
+      "statement_hex": "d812845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750212121212121212121212121212121213a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba05861a201782f6d61747269783a6475616c5f70726f7465637465645f7061796c6f61643a6e6f6e63616e6f6e6963616c5f63626f7266782d7265667381a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d58401ea914a919b20775b1007cbacc62c91900781891fd0a70925f2792cbd89e216e015cde4b2fe63cad4e80bc7dee38051ec85c3eb24b8d389f25d6dfe9eaece204",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "NOT_EVALUATED",
+        "unprotected_citation": "NOT_EVALUATED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "dual_protected_payload__unprotected_tamper",
+      "mode": "dual_protected_payload",
+      "axis": "unprotected_tamper",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750222222222222222222222222222222223a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba13a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5862a20178306d61747269783a6475616c5f70726f7465637465645f7061796c6f61643a756e70726f7465637465645f74616d70657266782d7265667381a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d5840a37fb3502049d840a70a4f52b517b3cebc3981a00a49a39aac612a4c7343b3239bdbf993d7bb8d7f5351288a99ec5a251fc0e71c49062162f0deeba82e28e500",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "authenticated_selected_citation_match": "MATCHES",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "dual_protected_payload__detached_withheld_s13",
+      "mode": "dual_protected_payload",
+      "axis": "detached_withheld_s13",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750232323232323232323232323232323233a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f65840d889e76c077b137ef3180267327b0b27be3923ee38ff6f8c989ccdbeb14281cdf1acad68b23a58a108ca5905f4dfae43ed965cf1517261d7e938ba41c71aa006",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "dual_protected_payload__self_referential_depth1",
+      "mode": "dual_protected_payload",
+      "axis": "self_referential_depth1",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750242424242424242424242424242424243a0001117281a2012f02582095cabbe78ee914e44db084cebed4894f303539c3933ce30b1615555d06bf9dd2a05867a20178356d61747269783a6475616c5f70726f7465637465645f7061796c6f61643a73656c665f7265666572656e7469616c5f64657074683166782d7265667381a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75d584067322f3a8662598779bcf60bb7c0e6af8f3a053401bacc6b63cf2c87899ce3bc1a419c19750e27b7e2221a02bb2f25c2eba29cf50b8e43c6337fa1ac8a6e4f0b",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "authenticated_selected_citation_match": "DOES_NOT_MATCH",
+        "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
+        "protected_header_citation": "AUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "detached_protected__byte_identical",
+      "mode": "detached_protected",
+      "axis": "byte_identical",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750252525252525252525252525252525253a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f658403ce356ddfa0d0d4a5246a5eefe3bb9d6de57c0c98dedf1c061869e30dffee7a77b767c10c29af5150cf0149c89a18705ef91a15d59e3512c9b02305e61c7eb05",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "detached_protected__noncanonical_cbor",
+      "mode": "detached_protected",
+      "axis": "noncanonical_cbor",
+      "statement_hex": "d812845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750262626262626262626262626262626263a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f65840bf6734b286db5edb7e20ba5952e159539a11f4255eee736a1a4e129a5988c0a3bd7f2c91e3fa793d14ad6aac61000464582bc2cd3964304630fa5fd4616d1701",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "NOT_EVALUATED",
+        "unprotected_citation": "NOT_EVALUATED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "detached_protected__unprotected_tamper",
+      "mode": "detached_protected",
+      "axis": "unprotected_tamper",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750272727272727272727272727272727273a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba13a0001117281a2012f02582030d1b732133c7b57e972a42771bddbe85d7a941f6c8fbb72eaf7dd1dde13a75df6584070b43b1dab52e91b20d897ac398fec1294b8b3de6b2c0e60da1002d9a17e941ad1c454e6f7d4bf7b498853d8ccb9fc4f6e4fcd526b64c891e28c0f1f520e1003",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "PRESENT_IGNORED_AND_REPORTED"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "detached_protected__detached_withheld_s13",
+      "mode": "detached_protected",
+      "axis": "detached_withheld_s13",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750282828282828282828282828282828283a0001117281a2012f0258205f214c577a54bd7b48f0b5513bbb01e4c11ac1687424a6e0a2f5fc026c45d20ba0f65840470a4132ae4baccbaf4f2040cc1e976846fb02afbcc817b63bb4016d6a6afabe426b5d8b110181a97783cf5e7a89227de463e8bbc562b79bc83c470077534e04",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    },
+    {
+      "id": "detached_protected__self_referential_depth1",
+      "mode": "detached_protected",
+      "axis": "self_referential_depth1",
+      "statement_hex": "d2845888a4012703706170706c69636174696f6e2f63626f720fa4017668747470733a2f2f6973737565722e6578616d706c650273706b673a67656e657269632f73766340312e30061a6b15f0c00750292929292929292929292929292929293a0001117281a2012f02582095cabbe78ee914e44db084cebed4894f303539c3933ce30b1615555d06bf9dd2a0f6584064ed9c39444f93b2ec951aba2e77506c684c0a7caf92c5f49607d4b035317a4d1ff75307ba74aa0b03a3c96db367777e8118ad59a074bb7796fe68408cf3e909",
+      "given": {
+        "selected_carrier": "protected_header"
+      },
+      "expected": {
+        "whole_statement_carriage": "INDETERMINATE",
+        "authenticated_selected_citation_match": "NOT_EVALUATED",
+        "match_scope": "NONE",
+        "protected_header_citation": "READ_BUT_UNAUTHENTICATED",
+        "unprotected_citation": "ABSENT"
+      },
+      "z3_i8_consistent": true
+    }
+  ],
+  "rust_py_divergences": 0,
+  "total_cells": 25
+}
