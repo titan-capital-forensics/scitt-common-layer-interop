@@ -721,6 +721,8 @@ struct PlacementProfile {
     citation_header_label: i128,
     selected_carrier: Option<String>,
     exclusive_carriage: bool,
+    #[serde(default)]
+    deterministic_cbor_payloads: Option<bool>,
     inspectable_content_type: Option<String>,
     payload_citation_key: Option<String>,
 }
@@ -1008,7 +1010,14 @@ fn report_section6_carrier(
                     "CONFORMING"
                 } else if payload_state == "inspected_with_citation" && sig_verified {
                     if exclusive_carriage {
-                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        if payload_citation_state == "ONE"
+                            && prot_digest.is_some()
+                            && prot_digest == payload_digest
+                        {
+                            "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        } else {
+                            "NONCONFORMING_CONFLICTING_CARRIAGE"
+                        }
                     } else {
                         "CONFORMING"
                     }
@@ -1031,7 +1040,11 @@ fn report_section6_carrier(
                     "ABSENT" => "CONFORMING",
                     "ONE" => {
                         if exclusive_carriage {
-                            "NONCONFORMING_DUPLICATE_CARRIAGE"
+                            if prot_digest.is_some() && prot_digest == payload_digest {
+                                "NONCONFORMING_DUPLICATE_CARRIAGE"
+                            } else {
+                                "NONCONFORMING_CONFLICTING_CARRIAGE"
+                            }
                         } else {
                             "CONFORMING"
                         }
@@ -1228,6 +1241,12 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                     && payload_citation_key == Some("x-refs"),
                 "profile_for_these_cases defines exclusive carriage, inspectable_content_type, and payload_citation_key".into(),
             );
+            if vector_set == Some(PlacementVectorSet::ExclusiveFollowup) {
+                check(
+                    doc.profile_for_these_cases.deterministic_cbor_payloads == Some(true),
+                    "profile_for_these_cases sets deterministic_cbor_payloads=true".into(),
+                );
+            }
         }
         None => {
             check(
@@ -2412,13 +2431,24 @@ mod tests {
             serde_json::Value::String("CONFORMING".into());
         assert_rejected(&v_c8, "excl_c8_conf");
 
-        // 3. C8c falsified as CONFORMING instead of REJECTED_NONCANONICAL_CBOR rejected
+        // 3. C8b falsified as NONCONFORMING_DUPLICATE_CARRIAGE instead of NONCONFORMING_CONFLICTING_CARRIAGE rejected
+        let mut v_c8b = base_val.clone();
+        v_c8b["cases"][3]["expected"]["whole_statement_carriage"] =
+            serde_json::Value::String("NONCONFORMING_DUPLICATE_CARRIAGE".into());
+        assert_rejected(&v_c8b, "excl_c8b_dup");
+
+        // 4. C8c falsified as CONFORMING instead of REJECTED_NONCANONICAL_CBOR rejected
         let mut v_c8c = base_val.clone();
         v_c8c["cases"][4]["expected"]["whole_statement_carriage"] =
             serde_json::Value::String("CONFORMING".into());
         assert_rejected(&v_c8c, "excl_c8c_conf");
 
-        // 4. Non-private-use header label rejected
+        // 5. Missing/false deterministic_cbor_payloads in profile rejected
+        let mut v_det = base_val.clone();
+        v_det["profile_for_these_cases"]["deterministic_cbor_payloads"] = serde_json::json!(false);
+        assert_rejected(&v_det, "excl_det_false");
+
+        // 6. Non-private-use header label rejected
         let mut v_lbl = base_val.clone();
         v_lbl["profile_for_these_cases"]["citation_header_label"] = serde_json::json!(-100);
         assert_rejected(&v_lbl, "excl_bad_label");

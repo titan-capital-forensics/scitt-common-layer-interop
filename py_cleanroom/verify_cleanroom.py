@@ -1113,7 +1113,18 @@ def _report_section6_carrier(
             if payload_state == "inspected_no_citation" and sig_verified:
                 carriage = "CONFORMING"
             elif payload_state == "inspected_with_citation" and sig_verified:
-                carriage = "NONCONFORMING_DUPLICATE_CARRIAGE" if exclusive_carriage else "CONFORMING"
+                if exclusive_carriage:
+                    carriage = (
+                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        if (
+                            payload_citation_state == "ONE"
+                            and prot_digest is not None
+                            and prot_digest == payload_digest
+                        )
+                        else "NONCONFORMING_CONFLICTING_CARRIAGE"
+                    )
+                else:
+                    carriage = "CONFORMING"
             elif payload_state in unobservable_states:
                 carriage = "INDETERMINATE"
             else:
@@ -1127,7 +1138,14 @@ def _report_section6_carrier(
             if prot_state == "ABSENT":
                 carriage = "CONFORMING"
             elif prot_state == "ONE":
-                carriage = "NONCONFORMING_DUPLICATE_CARRIAGE" if exclusive_carriage else "CONFORMING"
+                if exclusive_carriage:
+                    carriage = (
+                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        if (prot_digest is not None and prot_digest == payload_digest)
+                        else "NONCONFORMING_CONFLICTING_CARRIAGE"
+                    )
+                else:
+                    carriage = "CONFORMING"
             else:
                 carriage = "MALFORMED"
         elif payload_state in unobservable_states:
@@ -1346,6 +1364,11 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     and payload_citation_key == "x-refs",
                     "profile_for_these_cases defines exclusive carriage, inspectable_content_type, and payload_citation_key",
                 )
+                if vector_set == "exclusive_followup":
+                    check(
+                        prof.get("deterministic_cbor_payloads") is True,
+                        "profile_for_these_cases sets deterministic_cbor_payloads=true",
+                    )
             else:
                 check(prof.get("exclusive_carriage") is True, "profile_for_these_cases sets exclusive_carriage=true")
         else:

@@ -131,6 +131,12 @@ def main(out_path: str) -> None:
         ),
         "profile_for_these_cases": {
             "exclusive_carriage": True,
+            "deterministic_cbor_payloads": True,
+            "deterministic_cbor_payloads_note": (
+                "This profile requires RFC 8949 Section 4.2 deterministic CBOR encoding "
+                "for inspected application/cbor payloads; draft-mih-scitt-common-layer-00 "
+                "Section 11 item 8 leaves this open globally."
+            ),
             "selected_carrier_note": (
                 "The selected carrier differs between cases and is given with each case."
             ),
@@ -194,7 +200,7 @@ def main(out_path: str) -> None:
                 s_c8b,
                 "protected_header",
                 "inspected_with_citation",
-                "NONCONFORMING_DUPLICATE_CARRIAGE",
+                "NONCONFORMING_CONFLICTING_CARRIAGE",
                 "MATCHES",
                 "PROTECTED_HEADER_CITATION_ONLY",
                 "AUTHENTICATED",

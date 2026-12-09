@@ -334,10 +334,20 @@ def main() -> int:
     e_c8_conf["cases"][1]["expected"]["whole_statement_carriage"] = "CONFORMING"
     _expect_placement_fails(e_c8_conf, "exclusive_followup C8 falsified as CONFORMING")
 
+    # C8b falsified as NONCONFORMING_DUPLICATE_CARRIAGE instead of NONCONFORMING_CONFLICTING_CARRIAGE rejected
+    e_c8b_dup = json.loads(json.dumps(base_excl))
+    e_c8b_dup["cases"][3]["expected"]["whole_statement_carriage"] = "NONCONFORMING_DUPLICATE_CARRIAGE"
+    _expect_placement_fails(e_c8b_dup, "exclusive_followup C8b falsified as NONCONFORMING_DUPLICATE_CARRIAGE")
+
     # C8c falsified as CONFORMING instead of REJECTED_NONCANONICAL_CBOR rejected
     e_c8c_conf = json.loads(json.dumps(base_excl))
     e_c8c_conf["cases"][4]["expected"]["whole_statement_carriage"] = "CONFORMING"
     _expect_placement_fails(e_c8c_conf, "exclusive_followup C8c falsified as CONFORMING")
+
+    # Missing/false deterministic_cbor_payloads in profile rejected
+    e_det = json.loads(json.dumps(base_excl))
+    e_det["profile_for_these_cases"]["deterministic_cbor_payloads"] = False
+    _expect_placement_fails(e_det, "exclusive_followup deterministic_cbor_payloads=false")
 
     # Non-private-use header label rejected
     e_lbl = json.loads(json.dumps(base_excl))
@@ -357,14 +367,16 @@ def main() -> int:
         capture_output=True,
         check=False,
     )
-    if proc_excl_ok.returncode != 0 or "81 of 81 checks pass" not in proc_excl_ok.stdout or proc_excl_ok.stderr:
+    if proc_excl_ok.returncode != 0 or "82 of 82 checks pass" not in proc_excl_ok.stdout or proc_excl_ok.stderr:
         raise AssertionError(
             f"Expected check_exclusive_followup.py baseline pass, got rc={proc_excl_ok.returncode}, stderr={proc_excl_ok.stderr!r}"
         )
     for label, damaged_obj in (
         ("C7 tampered signature", e_c7_sig),
         ("C8 falsified CONFORMING", e_c8_conf),
+        ("C8b falsified DUPLICATE", e_c8b_dup),
         ("C8c falsified CONFORMING", e_c8c_conf),
+        ("deterministic_cbor_payloads=false", e_det),
     ):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf5:
             json.dump(damaged_obj, tf5)

@@ -173,8 +173,14 @@ def report_exclusive(selected, payload_state, sig_verified, prot_state, prot_dig
             if payload_state == "inspected_no_citation" and sig_verified:
                 carriage = "CONFORMING"
             elif payload_state == "inspected_with_citation" and sig_verified:
-                carriage = ("NONCONFORMING_DUPLICATE_CARRIAGE"
-                            if exclusive_carriage else "CONFORMING")
+                if exclusive_carriage:
+                    carriage = (
+                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        if (pl_state == "ONE" and prot_digest is not None and prot_digest == pl_digest)
+                        else "NONCONFORMING_CONFLICTING_CARRIAGE"
+                    )
+                else:
+                    carriage = "CONFORMING"
             elif payload_state in cp.UNOBSERVABLE:
                 carriage = "INDETERMINATE"
             else:
@@ -188,8 +194,14 @@ def report_exclusive(selected, payload_state, sig_verified, prot_state, prot_dig
             if prot_state == "ABSENT":
                 carriage = "CONFORMING"
             elif prot_state == "ONE":
-                carriage = ("NONCONFORMING_DUPLICATE_CARRIAGE"
-                            if exclusive_carriage else "CONFORMING")
+                if exclusive_carriage:
+                    carriage = (
+                        "NONCONFORMING_DUPLICATE_CARRIAGE"
+                        if (prot_digest is not None and prot_digest == pl_digest)
+                        else "NONCONFORMING_CONFLICTING_CARRIAGE"
+                    )
+                else:
+                    carriage = "CONFORMING"
             else:
                 carriage = "MALFORMED"
         elif payload_state in cp.UNOBSERVABLE:
@@ -241,6 +253,7 @@ def main(path):
     check(isinstance(label, int) and label <= -65537,
           "citation_header_label in COSE private-use range", str(label))
     check(prof.get("exclusive_carriage") is True, "profile: exclusive_carriage=true")
+    check(prof.get("deterministic_cbor_payloads") is True, "profile: deterministic_cbor_payloads=true")
 
     cases = data["cases"]
     check(len(cases) == 6 and len({c["id"] for c in cases}) == 6, "six cases, distinct ids")

@@ -51,7 +51,7 @@
         "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
         "protected_header_citation": "AUTHENTICATED",
         "unprotected_citation": "ABSENT",
-        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE"
+        "whole_statement_carriage": "NONCONFORMING_CONFLICTING_CARRIAGE"
       },
       "given": {
         "payload_state": "inspected_with_citation",
@@ -104,6 +104,8 @@
   "profile_for_these_cases": {
     "citation_header_label": -70003,
     "citation_header_label_note": "Private-use label standing in for cpb-refs until permanent assignment.",
+    "deterministic_cbor_payloads": true,
+    "deterministic_cbor_payloads_note": "This profile requires RFC 8949 Section 4.2 deterministic CBOR encoding for inspected application/cbor payloads; draft-mih-scitt-common-layer-00 Section 11 item 8 leaves this open globally.",
     "exclusive_carriage": true,
     "inspectable_content_type": "application/cbor",
     "payload_citation_key": "x-refs",

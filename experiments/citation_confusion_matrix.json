@@ -279,7 +279,7 @@
         "selected_carrier": "protected_header"
       },
       "expected": {
-        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "whole_statement_carriage": "NONCONFORMING_CONFLICTING_CARRIAGE",
         "authenticated_selected_citation_match": "MATCHES",
         "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
         "protected_header_citation": "AUTHENTICATED",
@@ -313,7 +313,7 @@
         "selected_carrier": "protected_header"
       },
       "expected": {
-        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "whole_statement_carriage": "NONCONFORMING_CONFLICTING_CARRIAGE",
         "authenticated_selected_citation_match": "MATCHES",
         "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
         "protected_header_citation": "AUTHENTICATED",
@@ -347,7 +347,7 @@
         "selected_carrier": "protected_header"
       },
       "expected": {
-        "whole_statement_carriage": "NONCONFORMING_DUPLICATE_CARRIAGE",
+        "whole_statement_carriage": "NONCONFORMING_CONFLICTING_CARRIAGE",
         "authenticated_selected_citation_match": "DOES_NOT_MATCH",
         "match_scope": "PROTECTED_HEADER_CITATION_ONLY",
         "protected_header_citation": "AUTHENTICATED",
