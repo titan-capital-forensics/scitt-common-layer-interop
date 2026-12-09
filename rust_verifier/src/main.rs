@@ -1263,6 +1263,15 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
             }
         };
         if cid == "noncanonical_cbor_carrier_rejected_strict" {
+            let given_carrier = cobj.given.get("selected_carrier").map(String::as_str);
+            let given_pl_state = cobj.given.get("payload_state").map(String::as_str);
+            let given_ok = cobj.given.len() == 2
+                && given_carrier == Some(exp_carrier)
+                && given_pl_state == Some(exp_pl_state);
+            check(
+                given_ok,
+                format!("{cid}: given matches {exp_carrier} + {exp_pl_state}"),
+            );
             let strict_rejected = open_sign1(&raw, true).is_err();
             check(
                 strict_rejected,
@@ -1271,25 +1280,47 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
             match open_sign1(&raw, false) {
                 Ok(s_perm) => {
                     if let Some(CborValue::Map(cwt)) = map_get(&s_perm.protected_map, CWT_CLAIMS) {
-                        if let Some(CborValue::Tstr(v)) = map_get(cwt, ISS) {
-                            iss_vals.insert(v.clone());
-                        }
-                        if let Some(CborValue::Tstr(v)) = map_get(cwt, SUB) {
-                            sub_vals.insert(v.clone());
-                        }
-                        if let Some(CborValue::Bstr(v)) = map_get(cwt, CTI) {
-                            if !v.is_empty() {
-                                ctis.insert(v.clone());
+                        let iss_opt = match map_get(cwt, ISS) {
+                            Some(CborValue::Tstr(v)) => Some(v.clone()),
+                            _ => None,
+                        };
+                        let sub_opt = match map_get(cwt, SUB) {
+                            Some(CborValue::Tstr(v)) => Some(v.clone()),
+                            _ => None,
+                        };
+                        let cti_opt = match map_get(cwt, CTI) {
+                            Some(CborValue::Bstr(v)) if !v.is_empty() => Some(v.clone()),
+                            _ => None,
+                        };
+                        let claims_ok = iss_opt.is_some() && sub_opt.is_some() && cti_opt.is_some();
+                        check(
+                            claims_ok,
+                            format!("{cid}: CWT claims carry iss, sub, and non-empty bstr cti"),
+                        );
+                        if claims_ok {
+                            if let Some(v) = iss_opt {
+                                iss_vals.insert(v);
+                            }
+                            if let Some(v) = sub_opt {
+                                sub_vals.insert(v);
+                            }
+                            if let Some(v) = cti_opt {
+                                ctis.insert(v);
                             }
                         }
+                    } else {
+                        check(false, format!("{cid}: CWT claims map (label 15) missing"));
                     }
+                    let pl_perm_ok = s_perm.payload.as_deref().is_some_and(|p| !p.is_empty());
+                    check(pl_perm_ok, format!("{cid}: attached signing input present"));
                     if let (Some(vk), Some(pl)) = (vk_opt.as_ref(), s_perm.payload.as_deref()) {
                         check(
-                            ed_verify_strict(
-                                vk,
-                                &to_be_signed(&s_perm.protected, pl, b""),
-                                &s_perm.signature,
-                            ),
+                            pl_perm_ok
+                                && ed_verify_strict(
+                                    vk,
+                                    &to_be_signed(&s_perm.protected, pl, b""),
+                                    &s_perm.signature,
+                                ),
                             format!("{cid}: permissive control confirms Ed25519 signature over non-canonical bytes"),
                         );
                     }
@@ -1484,6 +1515,19 @@ fn verify_placement_file(placement_path: &Path, strict: bool) -> (usize, Vec<Str
                 payload_cit_state == "ONE",
                 format!("{cid}: inspected payload carries ONE SHA-256 citation under {:?}", payload_citation_key),
             );
+            if cid == "dual_carrier_same_citation_under_exclusive_carriage" {
+                check(
+                    payload_cit_dig.as_deref() == Some(target_digest.as_slice()),
+                    format!("{cid}: dual-carrier payload citation matches cited artifact digest"),
+                );
+            } else if cid == "dual_carrier_conflicting_citations_under_exclusive_carriage" {
+                check(
+                    other_digest_opt.as_deref().is_some()
+                        && payload_cit_dig.as_deref() == other_digest_opt.as_deref()
+                        && payload_cit_dig.as_deref() != Some(target_digest.as_slice()),
+                    format!("{cid}: dual-carrier payload citation matches other_artifact (conflicts with protected)"),
+                );
+            }
         }
 
         match cid {
@@ -1945,7 +1989,18 @@ fn cmd_verify_matrix(matrix_path: &Path, strict: bool) -> ExitCode {
             .get("selected_carrier")
             .map(String::as_str)
             .unwrap_or("");
-        let raw = hex::decode(&cell.statement_hex).unwrap_or_default();
+        let raw = match hex::decode(&cell.statement_hex) {
+            Ok(b) => b,
+            Err(e) => {
+                divergences += 1;
+                results.push(json!({
+                    "id": cell.id,
+                    "matches_expected": false,
+                    "error": format!("invalid_hex: {e}"),
+                }));
+                continue;
+            }
+        };
         let computed = match open_sign1(&raw, strict) {
             Err(_) => {
                 let mut m = BTreeMap::new();
@@ -2318,8 +2373,26 @@ mod tests {
                 .expect("json");
 
         let assert_rejected = |mutated: &serde_json::Value, tag: &str| {
-            let tmp = unique_tmp_path(tag);
-            fs::write(&tmp, serde_json::to_vec(mutated).expect("ser")).expect("write tmp");
+            use std::io::Write as _;
+            let payload = serde_json::to_vec(mutated).expect("ser");
+            let mut created_path = None;
+            for _ in 0..32 {
+                let candidate = unique_tmp_path(tag);
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&candidate)
+                {
+                    Ok(mut f) => {
+                        f.write_all(&payload).expect("write tmp");
+                        created_path = Some(candidate);
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("create exclusive tmp file failed: {e}"),
+                }
+            }
+            let tmp = created_path.expect("allocated exclusive tmp file");
             let (f, _) = verify_placement_file(&tmp, true);
             let _ = fs::remove_file(&tmp);
             assert!(f > 0, "expected damaged exclusive_followup `{tag}` to be rejected");

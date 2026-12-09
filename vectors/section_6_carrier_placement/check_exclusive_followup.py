@@ -98,8 +98,8 @@ def _strict_item(b, i=0):
             x, i, _ = _strict_item(b, i)
             if k in out:
                 raise ValueError("duplicate map key")
-            if prev_key is not None and (len(k_raw), k_raw) <= (len(prev_key), prev_key):
-                raise ValueError("non-canonical map key order")
+            if prev_key is not None and k_raw <= prev_key:
+                raise ValueError("non-canonical map key order (RFC 8949 Section 4.2.1)")
             prev_key = k_raw
             out[k] = x
         return out, i, b[start:i]
@@ -250,10 +250,17 @@ def main(path):
         cid = c["id"]
         tag = f"E{n}"
         print(f"{tag} = {cid}")
-        raw = bytes.fromhex(c["statement_hex"])
+        try:
+            raw = bytes.fromhex(c["statement_hex"])
+        except (ValueError, TypeError) as exc:
+            check(False, f"{tag} statement_hex valid hex", str(exc))
+            continue
         given = c["given"]
-        check(GIVEN.get(cid) == (given.get("selected_carrier"), given.get("payload_state"))
-              and len(given) == 2, f"{tag} given matches expected case tuple")
+        given_ok = (
+            GIVEN.get(cid) == (given.get("selected_carrier"), given.get("payload_state"))
+            and len(given) == 2
+        )
+        check(given_ok, f"{tag} given matches expected case tuple")
 
         if cid == "noncanonical_cbor_carrier_rejected_strict":
             strict_rejected = False
@@ -262,13 +269,25 @@ def main(path):
             except CBOR_ERRORS:
                 strict_rejected = True
             check(strict_rejected, f"{tag} strict RFC 8949 Section 4.2.1 decoder rejects non-minimal CBOR")
-            perm = cp.open_sign1(raw)
+            try:
+                perm = cp.open_sign1(raw)
+            except CBOR_ERRORS as exc:
+                check(False, f"{tag} permissive control decode ok", str(exc))
+                continue
             p_perm, _, pl_perm, sig_perm, h_perm = perm
-            claims = h_perm.get(15, {})
-            ctis.append(claims.get(7))
-            issub.add((claims.get(1), claims.get(2)))
-            check(cp.ed25519_verify(pub, cp.to_be_signed(p_perm, pl_perm), sig_perm),
-                  f"{tag} permissive control confirms Ed25519 signature over non-canonical bytes")
+            claims = h_perm.get(15) if isinstance(h_perm.get(15), dict) else {}
+            iss_v, sub_v, cti_v = claims.get(1), claims.get(2), claims.get(7)
+            claims_ok = isinstance(iss_v, str) and isinstance(sub_v, str) and isinstance(cti_v, bytes) and bool(cti_v)
+            check(claims_ok, f"{tag} CWT claims carry iss, sub, and non-empty bstr cti")
+            if claims_ok:
+                ctis.append(cti_v)
+                issub.add((iss_v, sub_v))
+            pl_perm_ok = isinstance(pl_perm, bytes) and len(pl_perm) > 0
+            check(pl_perm_ok, f"{tag} attached signing input present")
+            check(
+                pl_perm_ok and cp.ed25519_verify(pub, cp.to_be_signed(p_perm, pl_perm), sig_perm),
+                f"{tag} permissive control confirms Ed25519 signature over non-canonical bytes",
+            )
             got = {
                 "whole_statement_carriage": "REJECTED_NONCANONICAL_CBOR",
                 "authenticated_selected_citation_match": "NOT_EVALUATED",
@@ -292,7 +311,11 @@ def main(path):
         alg_ok = is_int(header.get(1), -8)
         check(alg_ok, f"{tag} protected header declares EdDSA (-8)")
 
-        pl_state, st_pl, dig_pl = payload_citation(header, payload, prof)
+        try:
+            pl_state, st_pl, dig_pl = payload_citation(header, payload, prof)
+        except CBOR_ERRORS as exc:
+            check(False, f"{tag} payload citation decode ok", str(exc))
+            continue
         check(pl_state == given["payload_state"], f"{tag} payload state matches bytes", pl_state)
 
         if payload is None:
@@ -322,7 +345,12 @@ def main(path):
         )
         cp.compare(tag, got, c["expected"])
 
-        if cid == "selected_payload_match_with_tampered_unprotected_header":
+        if cid == "dual_carrier_same_citation_under_exclusive_carriage":
+            check(dig_pl == artifact, f"{tag} dual-carrier payload citation equals artifact digest")
+        elif cid == "dual_carrier_conflicting_citations_under_exclusive_carriage":
+            check(dig_pl == other and dig_pl != artifact,
+                  f"{tag} dual-carrier payload citation equals other digest (conflicts with protected)")
+        elif cid == "selected_payload_match_with_tampered_unprotected_header":
             check(dig_u == other, f"{tag} unprotected citation equals other digest")
             at = raw.find(other)
             changed = strict_open_sign1(cp.flip(raw, at)) if at >= 0 else None

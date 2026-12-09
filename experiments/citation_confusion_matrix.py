@@ -18,7 +18,7 @@ from pathlib import Path
 import cbor2
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from z3 import And, Bool, Implies, Not, Or, Solver, unsat
+from z3 import And, Bool, Not, Or, Solver, unsat
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "py_cleanroom"))
@@ -97,9 +97,7 @@ def z3_check_cell_i8(
     if carriage == "CONFORMING":
         s.add(Not(conf))
     else:
-        s.add(Implies(And(c_ok, Or(And(p_a, Not(pl_a)), And(Not(p_a), pl_a))), False))
-        # When carriage != CONFORMING, either non-canonical, missing auth, or dual auth
-        return not (canonical_ok and (prot_auth ^ payload_auth))
+        s.add(conf)
     return s.check() == unsat
 
 

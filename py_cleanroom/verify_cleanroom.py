@@ -1375,6 +1375,12 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                 continue
 
             if cid == "noncanonical_cbor_carrier_rejected_strict":
+                given_ok = (
+                    set(given.keys()) == {"selected_carrier", "payload_state"}
+                    and given.get("selected_carrier") == exp_carrier
+                    and given.get("payload_state") == exp_pl_state
+                )
+                check(given_ok, f"{cid}: given matches {exp_carrier} + {exp_pl_state}")
                 strict_rejected = False
                 try:
                     open_sign1(raw, strict=True)
@@ -1388,16 +1394,28 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     continue
                 ok_cwt_p, cwt_p = _get_int_key(s_perm.protected_map, CWT_CLAIMS)
                 if ok_cwt_p and isinstance(cwt_p, dict):
-                    _, iss_p = _get_int_key(cwt_p, ISS)
-                    _, sub_p = _get_int_key(cwt_p, SUB)
-                    _, cti_p = _get_int_key(cwt_p, CTI)
-                    if isinstance(iss_p, str):
+                    ok_iss_p, iss_p = _get_int_key(cwt_p, ISS)
+                    ok_sub_p, sub_p = _get_int_key(cwt_p, SUB)
+                    ok_cti_p, cti_p = _get_int_key(cwt_p, CTI)
+                    claims_ok_p = (
+                        ok_iss_p
+                        and isinstance(iss_p, str)
+                        and ok_sub_p
+                        and isinstance(sub_p, str)
+                        and ok_cti_p
+                        and isinstance(cti_p, bytes)
+                        and bool(cti_p)
+                    )
+                    check(claims_ok_p, f"{cid}: CWT claims carry iss, sub, and non-empty bstr cti")
+                    if claims_ok_p and isinstance(iss_p, str) and isinstance(sub_p, str) and isinstance(cti_p, bytes):
                         iss_vals.add(iss_p)
-                    if isinstance(sub_p, str):
                         sub_vals.add(sub_p)
-                    if isinstance(cti_p, bytes):
                         ctis[cid] = cti_p
-                if vk is not None and isinstance(s_perm.payload, bytes):
+                else:
+                    check(False, f"{cid}: CWT claims map (label 15) missing")
+                pl_perm_ok = isinstance(s_perm.payload, bytes) and len(s_perm.payload) > 0
+                check(pl_perm_ok, f"{cid}: attached signing input present")
+                if vk is not None and pl_perm_ok and isinstance(s_perm.payload, bytes):
                     check(
                         signature_ok(vk, s_perm.signature, to_be_signed(s_perm.protected, s_perm.payload, b"")),
                         f"{cid}: permissive control confirms Ed25519 signature over non-canonical bytes",
@@ -1548,6 +1566,16 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
                     payload_cit_state == "ONE",
                     f"{cid}: inspected payload carries ONE SHA-256 citation under {payload_citation_key!r}",
                 )
+                if cid == "dual_carrier_same_citation_under_exclusive_carriage":
+                    check(
+                        target_digest is not None and payload_cit_dig == target_digest,
+                        f"{cid}: dual-carrier payload citation matches cited artifact digest",
+                    )
+                elif cid == "dual_carrier_conflicting_citations_under_exclusive_carriage":
+                    check(
+                        other_digest is not None and payload_cit_dig == other_digest and payload_cit_dig != target_digest,
+                        f"{cid}: dual-carrier payload citation matches other_artifact (conflicts with protected)",
+                    )
 
             if cid in {
                 "opaque_attached_payload_scoped_match",

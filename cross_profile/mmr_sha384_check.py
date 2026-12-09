@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Standalone stdlib-only MMR_SHA384 (COSE -43, 48-byte node) interop check.
 
-Generates a 21-leaf Merkle Mountain Range using SHA-384, verifies inclusion proofs,
-verifies consistency proofs across tree sizes (7 -> 21, 16 -> 21), and verifies
-rejection when 32-byte SHA-256 digests are mixed into SHA-384 verification.
+This standalone prototype tests 48-byte COSE -43 SHA-384 node-length enforcement
+and mixed 32-byte SHA-256 rejection using 0x00/0x01 domain-separated hashing
+(independent of -01 MMR position-prefixed leaf indexing).
 
 Usage: python3 -I cross_profile/mmr_sha384_check.py
 """

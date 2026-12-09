@@ -357,7 +357,7 @@ def main() -> int:
         capture_output=True,
         check=False,
     )
-    if proc_excl_ok.returncode != 0 or "77 of 77 checks pass" not in proc_excl_ok.stdout or proc_excl_ok.stderr:
+    if proc_excl_ok.returncode != 0 or "81 of 81 checks pass" not in proc_excl_ok.stdout or proc_excl_ok.stderr:
         raise AssertionError(
             f"Expected check_exclusive_followup.py baseline pass, got rc={proc_excl_ok.returncode}, stderr={proc_excl_ok.stderr!r}"
         )
