@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import struct
 import sys
@@ -135,7 +136,9 @@ def _fits_f16_exact(val: float) -> bool:
     except OverflowError:
         return False
     unpacked = float(struct.unpack(">e", packed)[0])
-    return unpacked == val and math.copysign(1.0, unpacked) == math.copysign(1.0, val)
+    return math.isclose(unpacked, val, rel_tol=0.0, abs_tol=0.0) and (math.copysign(1.0, unpacked) < 0) == (
+        math.copysign(1.0, val) < 0
+    )
 
 
 def _fits_f32_exact(val: float) -> bool:
@@ -144,7 +147,9 @@ def _fits_f32_exact(val: float) -> bool:
     except OverflowError:
         return False
     unpacked = float(struct.unpack(">f", packed)[0])
-    return unpacked == val and math.copysign(1.0, unpacked) == math.copysign(1.0, val)
+    return math.isclose(unpacked, val, rel_tol=0.0, abs_tol=0.0) and (math.copysign(1.0, unpacked) < 0) == (
+        math.copysign(1.0, val) < 0
+    )
 
 
 def _key_repr(val: Any) -> Any:
@@ -156,7 +161,7 @@ def _key_repr(val: Any) -> Any:
     if isinstance(val, float):
         if math.isnan(val):
             return ("nan", struct.pack(">d", val))
-        if val == 0.0:
+        if math.isclose(val, 0.0, rel_tol=0.0, abs_tol=0.0):
             return ("num", 0)
         if val.is_integer():
             return ("num", int(val))
@@ -468,8 +473,30 @@ def no_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
+def _validate_cli_path(raw_path: str | Path) -> Path:
+    raw_str = os.fspath(raw_path)
+    if not raw_str or "\x00" in raw_str:
+        raise ValueError("Invalid CLI path")
+    resolved = Path(raw_str).resolve(strict=False)
+    root_dir = Path(os.path.abspath(os.sep)).resolve(strict=False)
+    if not resolved.is_relative_to(root_dir):
+        raise ValueError(f"Path outside filesystem root: {resolved}")
+    return resolved
+
+
+def _safe_child_path(base_dir: Path, rel_path: str) -> Path:
+    if not rel_path or "\x00" in rel_path:
+        raise ValueError("Invalid relative path")
+    safe_base = _validate_cli_path(base_dir)
+    candidate = (safe_base / rel_path).resolve(strict=False)
+    if not candidate.is_relative_to(safe_base):
+        raise ValueError(f"Path escapes base directory: {rel_path}")
+    return candidate
+
+
 def read_hex(path: Path) -> bytes:
-    return bytes.fromhex("".join(path.read_text(encoding="ascii").split()))
+    safe_path = _validate_cli_path(path)
+    return bytes.fromhex("".join(safe_path.read_text(encoding="ascii").split()))
 
 
 def cmd_verify(pkg_dir: Path, as_json: bool = False, strict: bool = True) -> int:
@@ -482,8 +509,9 @@ def cmd_verify(pkg_dir: Path, as_json: bool = False, strict: bool = True) -> int
         failed += not ok
 
     try:
+        safe_pkg_dir = _validate_cli_path(pkg_dir)
         doc = json.loads(
-            (pkg_dir / "references.json").read_text(encoding="utf-8"),
+            _safe_child_path(safe_pkg_dir, "references.json").read_text(encoding="utf-8"),
             object_pairs_hook=no_duplicate_members,
         )
     except (OSError, ValueError, Malformed) as exc:
@@ -511,7 +539,7 @@ def cmd_verify(pkg_dir: Path, as_json: bool = False, strict: bool = True) -> int
                 + (f" (missing: {missing})" if missing else ""),
             )
 
-    files = sorted(p.name for p in pkg_dir.glob("*.cose.hex"))
+    files = sorted(p.name for p in safe_pkg_dir.glob("*.cose.hex"))
     listed = sorted(doc["statements"])
     check(files == listed, f"statement files {files} are the {len(listed)} references.json lists")
 
@@ -521,9 +549,9 @@ def cmd_verify(pkg_dir: Path, as_json: bool = False, strict: bool = True) -> int
 
     for name, want in doc["statements"].items():
         try:
-            raw = read_hex(pkg_dir / name)
+            raw = read_hex(_safe_child_path(safe_pkg_dir, name))
             sign1 = open_sign1(raw, strict=strict)
-            loaded_key = load_pem_public_key((pkg_dir / want["public_key"]).read_bytes())
+            loaded_key = load_pem_public_key(_safe_child_path(safe_pkg_dir, want["public_key"]).read_bytes())
         except (OSError, ValueError, Malformed) as exc:
             check(False, f"{name}: error loading statement/key ({type(exc).__name__}: {exc})")
             continue
@@ -698,8 +726,9 @@ def cmd_verify_triad(triad_path: Path, as_json: bool = False, strict: bool = Tru
     triad_sha256 = ""
     doc: Any = None
     try:
-        raw_json = triad_path.read_bytes()
-    except OSError as exc:
+        safe_triad_path = _validate_cli_path(triad_path)
+        raw_json = safe_triad_path.read_bytes()
+    except (OSError, ValueError) as exc:
         check(False, f"triad file unreadable: {exc}")
         raw_json = None
 
@@ -1200,8 +1229,9 @@ def cmd_verify_placement(placement_path: Path, as_json: bool = False, strict: bo
     vec_sha256 = ""
     doc: Any = None
     try:
-        raw_json = placement_path.read_bytes()
-    except OSError as exc:
+        safe_placement_path = _validate_cli_path(placement_path)
+        raw_json = safe_placement_path.read_bytes()
+    except (OSError, ValueError) as exc:
         check(False, f"placement vector file unreadable: {exc}")
         raw_json = None
 
@@ -1899,17 +1929,17 @@ def main() -> int:
         if len(sys.argv) < 3:
             return 2
         as_json = "--json" in sys.argv[3:]
-        return cmd_verify(Path(sys.argv[2]), as_json=as_json, strict=strict)
+        return cmd_verify(_validate_cli_path(sys.argv[2]), as_json=as_json, strict=strict)
     if mode == "verify-triad":
         if len(sys.argv) < 3:
             return 2
         as_json = "--json" in sys.argv[3:]
-        return cmd_verify_triad(Path(sys.argv[2]), as_json=as_json, strict=strict)
+        return cmd_verify_triad(_validate_cli_path(sys.argv[2]), as_json=as_json, strict=strict)
     if mode == "verify-placement":
         if len(sys.argv) < 3:
             return 2
         as_json = "--json" in sys.argv[3:]
-        return cmd_verify_placement(Path(sys.argv[2]), as_json=as_json, strict=strict)
+        return cmd_verify_placement(_validate_cli_path(sys.argv[2]), as_json=as_json, strict=strict)
     if mode == "inspect-batch":
         return cmd_inspect_batch(strict=strict)
     return 2

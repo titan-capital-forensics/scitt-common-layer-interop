@@ -21,7 +21,9 @@ Usage: python generate.py [output.json]
 
 import hashlib
 import json
+import os
 import sys
+from pathlib import Path
 
 import cbor2
 from cryptography.hazmat.primitives import serialization
@@ -140,7 +142,11 @@ def main(out_path: str) -> None:
             "envelope_bytes_held": {"A_registered": ["s1"], "B_after_receipt": []},
         },
     }
-    with open(out_path, "w", encoding="ascii", newline="\n") as f:
+    safe_out_path = Path(out_path).resolve(strict=False)
+    root_dir = Path(os.path.abspath(os.sep)).resolve(strict=False)
+    if not out_path or "\x00" in out_path or not safe_out_path.is_relative_to(root_dir):
+        raise ValueError(f"Unsafe output path: {out_path}")
+    with open(safe_out_path, "w", encoding="ascii", newline="\n") as f:
         f.write(json.dumps(out, indent=2, sort_keys=True) + "\n")
 
 

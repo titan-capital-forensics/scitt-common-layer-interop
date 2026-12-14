@@ -10,7 +10,9 @@ Usage: python3 -I check_triad.py cti_collision_triad.json
 import base64
 import hashlib
 import json
+import os
 import sys
+from pathlib import Path
 
 # ------------------------------------------------------------ Ed25519
 P = 2 ** 255 - 19
@@ -239,6 +241,16 @@ def check(ok, name, detail=""):
                         ("  " + detail) if detail else ""))
 
 
+def _validate_cli_path(raw_path: str) -> Path:
+    if not raw_path or "\x00" in raw_path:
+        raise ValueError("Invalid CLI path")
+    resolved = Path(raw_path).resolve(strict=False)
+    root_dir = Path(os.path.abspath(os.sep)).resolve(strict=False)
+    if not resolved.is_relative_to(root_dir):
+        raise ValueError(f"Path outside filesystem root: {resolved}")
+    return resolved
+
+
 def main(path):
     t_pub = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a"
                           "0ee172f3daa62325af021a68f707511a")
@@ -254,7 +266,9 @@ def main(path):
     check(ed25519_public_from_seed(t_seed) == t_pub,
           "self-test RFC 8032 test 1, public key from seed")
 
-    raw_file = open(path, "rb").read()
+    safe_path = _validate_cli_path(path)
+    with open(safe_path, "rb") as fh:
+        raw_file = fh.read()
     print("vector file  %d bytes  sha256 %s" % (len(raw_file), sha(raw_file)))
     data = json.loads(raw_file)
 
