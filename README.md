@@ -1,5 +1,7 @@
 # SCITT Common-Layer Independent Verifiers & Interop Vectors
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18210/badge)](https://www.bestpractices.dev/en/projects/18210)
+
 Independent Python (`stdlib` CBOR parser, zero `cbor2`) and Rust (`#![forbid(unsafe_code)]`, hand-written RFC 8949 parser) verifiers for `b7n0de/proofbundle` (`d6772f582730a5184d99d34c8dc6fe79bdd03a99`), together with reproducible interoperability vectors for `draft-mih-scitt-common-layer-00` (Section 6 carrier placement, Open Issues 8 and 9) and `draft-laurie-scitt-tmif-profile-00` (Section 3.2).
 
 ## Quick Start
