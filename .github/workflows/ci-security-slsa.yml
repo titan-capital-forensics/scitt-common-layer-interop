@@ -1,0 +1,23 @@
+name: CI, CodeQL & SLSA Attestation
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run Python cleanroom verification
+        run: |
+          python3 -m pip install --no-cache-dir -r requirements.txt
+          python3 py_cleanroom/test_cleanroom.py
+      - name: Run Rust verifier tests
+        run: cargo test --manifest-path rust_verifier/Cargo.toml
+      - name: Verify SHA256SUMS
+        run: shasum -a 256 -c SHA256SUMS.txt

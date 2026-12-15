@@ -1,0 +1,12 @@
+header:
+  schema-version: '1.0.0'
+  last-updated: '2026-12-15'
+  project-url: 'https://github.com/titan-capital-forensics/scitt-common-layer-interop'
+project-lifecycle:
+  status: active
+  bug-fixes-only: false
+security-contacts:
+  - type: email
+    value: audit@titancapitalforensics.com
+vulnerability-reporting:
+  accepts-vulnerability-reports: true
